@@ -1,9 +1,11 @@
 # Research: GNOME Shell extension platform (Phase 2) ✅
 
 **Status:** verified 2026-12-09 via gjs.guide, gnome-shell 51.1 sources, GNOME
-Discourse, and shipping extensions. Unverified claims are marked.
-**Target:** GNOME Shell 45–51 (dev machine: 51.1, Wayland, gjs 1.90.1),
-GTK4/libadwaita prefs, Extension Manager installed.
+Discourse, and shipping extensions. Dev-loop facts are additionally
+machine-checked in sprint 001 (marked "verified on the dev machine
+(2026-12-09)"). Unverified claims are marked.
+**Target:** GNOME Shell 45–51 (dev machine: Solus 4.9, GNOME Shell 51.1,
+Wayland, gjs 1.90.1), GTK4/libadwaita prefs, Extension Manager installed.
 
 ## 1. Extension skeleton (ESM, GNOME 45+)
 
@@ -38,7 +40,7 @@ versions; UUID = `name@personal-namespace`, no `gnome.org` namespace):
 |---|---|---|
 | 45 | ESM mandatory; `Extension`/`ExtensionPreferences` classes; `this.getSettings()` | baseline |
 | 48 | St `vertical` deprecated → `orientation: Clutter.Orientation.*`; `getLogger()` | use `orientation` (but see 51 note) |
-| 49 | `--nested` removed → `--devkit`; `Meta.Rectangle`→`Mtk`; ClickAction→gestures; `gnome-extensions upload` | dev loop |
+| 49 | `--nested` removed → `--devkit` (compile-time optional, `#ifdef HAVE_DEVKIT`); `Meta.Rectangle`→`Mtk`; ClickAction→gestures; `gnome-extensions upload` | dev loop |
 | 50 | X11 sessions removed (no `Alt+F2 r` restart); `GLib.timeout_add_once()` | dev loop |
 | 51 | St `vertical` **removed**; `disable()` async throws; `PopupMenu.open()/close()` take params object (`menu.close({animate:false})`); `St.ButtonMask` renames | code style |
 
@@ -117,7 +119,7 @@ once"*. GJS caches ES modules per URI.
 | Change | Hot? | Mechanism |
 |---|---|---|
 | `stylesheet.css` | ✅ | re-loaded on disable→enable (and `-dark/-light.css` variants auto-reload on scheme change) |
-| `prefs.js` | ✅ | prefs run in the `org.gnome.Shell.Extensions` D-Bus service which exits ~2 s after the dialog closes; reopening re-imports |
+| `prefs.js` | ✅ | prefs run in the `org.gnome.Shell.Extensions` D-Bus service which exits ~2 s after the dialog closes; reopening re-imports (verified on the dev machine, 2026-12-09, 51.1: the service builds the Adw window cleanly; known harmless Gjs/libadwaita `visible-page` introspection warnings can appear in throwaway sessions) |
 | GSettings values | ✅ | dconf is cross-process |
 | `extension.js` / other JS | ❌ | ESM module cache — needs a new shell process |
 
@@ -131,10 +133,45 @@ once"*. GJS caches ES modules per URI.
   it does; treat as no). Its disable/enable has the module-cache limitation.
 - `Alt+F2 r` restart: gone on Wayland; gone everywhere since GNOME 50 (X11
   sessions removed).
+- `dbus-run-session gnome-shell --wayland` is **not** a nested session
+  (verified on the dev machine, 2026-12-09): it starts a full display server
+  ("as a Wayland display server") and dies with "Failed to take control of the
+  session: EBUSY". The plan hypothesis "nested by default per `--display-server`
+  help text" is disproven.
 
-**What DOES work (our dev loop, in order of preference):**
+**What DOES work — loop matrix (what works where):**
 
-1. **Devkit nested shell** (GNOME 49+; 45–48 used `--nested`):
+| Environment | JS iteration loop | Interactive click checks |
+|---|---|---|
+| Plain build without devkit (Solus 4.9 / GNOME 51.1 — verified on the dev machine, 2026-12-09) | **headless fresh-process harness (1)** | real session after re-login (manual) |
+| Build with nested support: 45–48 `--nested`, 49+ `--devkit` (`HAVE_DEVKIT`) | windowed nested shell per JS edit (2) | inside the nested desktop |
+| Any build — `stylesheet.css`, `prefs.js`, GSettings only | nothing / `scripts/reload.sh` disable→enable (3) | real session |
+
+1. **Headless fresh-process harness — the baseline (verified on the dev
+   machine, 2026-12-09).** A throwaway `dbus-run-session` running
+
+   ```bash
+   gnome-shell --headless --no-x11 --virtual-monitor 1920x1080 --wayland --unsafe-mode
+   # inside that session, drive:
+   ./scripts/install-dev.sh    # symlink into ~/.local/share/gnome-shell/extensions/
+   ./scripts/reload.sh         # or: gnome-extensions enable <uuid>
+   gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell \
+     --method org.gnome.Shell.Extensions.GetExtensionErrors "['opencode-limits@malyshevio.github.io']"
+   ```
+
+   This gives a **new shell process per JS change with no logout** — the
+   substance of the nested-shell loop, with the user's session untouched.
+   Trade-off: no clickable window; evidence is the shell log (via
+   `getLogger()` lines) plus `org.gnome.Shell.Screenshot` of the virtual
+   monitor. Interactive click checks move to the manual/re-login path.
+
+2. **Windowed nested shell — only when the build ships it.** 45–48:
+   `gnome-shell --nested`; 49+: `gnome-shell --devkit` — but `--devkit` is
+   compile-time optional upstream (`#ifdef HAVE_DEVKIT`) and is **rejected
+   ("Unknown option") on the dev machine's Solus build** (verified on the dev
+   machine, 2026-12-09); `--nested` was removed upstream in GNOME 49/50. On
+   GNOME 50+ plain builds a windowed nested session is not possible at all (an
+   upstream report shows the identical EBUSY). Where the flag exists:
 
    ```bash
    export G_MESSAGES_DEBUG=all SHELL_DEBUG=all
@@ -144,24 +181,39 @@ once"*. GJS caches ES modules per URI.
    ```
 
    After each JS edit: close the nested shell window and re-run. No logout of
-   the real session needed. Point it at the work tree:
-   `export GNOME_SHELL_EXTENSIONS_PATH=/path/to/worktree`.
-   QoL wrapper that propagates the Wayland socket for D-Bus-activated apps:
-   [Discourse 28850](https://discourse.gnome.org/t/process-for-iterating-developing-an-extension-on-wayland/28850).
+   the real session needed. Point it at the work tree with the
+   `~/.local/share/gnome-shell/extensions/<uuid>` symlink
+   (`scripts/install-dev.sh`) — note `GNOME_SHELL_EXTENSIONS_PATH` is a
+   **no-op** on this build (verified on the dev machine, 2026-12-09: zero
+   references in shell/mutter/gjs; discovery is purely the XDG data-dir
+   symlink). QoL wrapper that propagates the Wayland socket for D-Bus-activated
+   apps: [Discourse 28850](https://discourse.gnome.org/t/process-for-iterating-developing-an-extension-on-wayland/28850).
 
-2. **Extension Reloader** (community tool, dev machine only):
+3. **`scripts/reload.sh` (disable→enable) and prefs/stylesheet iteration need
+   no restart at all** (see table) — but disable/enable never re-reads
+   `extension.js`, so this covers CSS/prefs/GSettings only.
+
+4. **Extension Reloader** (community tool, dev machine only):
    <https://codeberg.org/som/ExtensionReloader> (ESM port for 45–49:
    <https://github.com/Pol-Valentin/gnome-extension-reloader>). It copies the
    extension dir to /tmp under a **new UUID** and loads that — genuine
    in-session JS reload on Wayland. EGO reviews such "extension reloaders"
    case-by-case, so it is a development tool, never a dependency.
 
-3. Prefs and stylesheet iteration needs no restart at all (see table).
+**Relation to AGENTS.md's dev-loop preference ordering:** `scripts/reload.sh`
+stays first — it is the whole loop for `stylesheet.css`/`prefs.js`/GSettings
+changes. For JS changes it cannot help (ESM cache), so AGENTS.md's step 2
+"nested shell session for changes that break the shell" means the **headless
+fresh-process harness (1)** on plain builds and the windowed devkit/nested
+shell (2) only on builds that have it. Full session re-login stays the last
+resort — and on plain builds it is the only way to get interactive clicks.
 
-**First discovery caveat:** a newly installed extension is only discovered at
-shell startup (unverified on live 51 whether `gnome-extensions install` now
-hot-discovers — assume it doesn't). Plan one new-shell-process per fresh
-install; afterwards enable/disable is instant.
+**First discovery (verified on the dev machine, 2026-12-09, GNOME 51.1):**
+there is **no hot-discovery** — a `~/.local/share/gnome-shell/extensions/<uuid>`
+symlink created after session start stays invisible until a new shell process
+(no file monitor in the `collectFromDatadirs` scan, and re-creating the symlink
+does not make `gnome-extensions list` see it). Plan one new-shell-process per
+fresh install; afterwards enable/disable is instant.
 
 ### Logging & debugging
 
@@ -172,7 +224,8 @@ journalctl -f -o cat /usr/bin/gjs              # prefs.js logs
 journalctl --user -f -o cat /usr/bin/gnome-shell | grep opencode-limits
 ```
 
-- Use `this.getLogger()` (Shell 48+) so lines carry the extension name. Keep
+- Use `this.getLogger()` (Shell 48+; verified working on the dev machine's
+  51.1 — log lines carry the extension name). Keep
   logging sparse — "excessive logging" is an EGO rejection reason.
 - Looking Glass: `Alt+F2` → `lg`. Eval / D-Bus `Eval` requires unsafe mode
   (`global.context.unsafe_mode = true` in lg, or `gnome-shell --unsafe-mode`).
@@ -188,9 +241,14 @@ gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell \
   --method org.gnome.Shell.Extensions.GetExtensionErrors "['opencode-limits@malyshevio.github.io']"
 ```
 
-Headless/CI (bonus): `gnome-shell-test-tool --extension pkg.zip tests/test.js`
-(Shell 50+); smoke-test pattern via `gnome-shell --headless --no-x11
---virtual-monitor 1920x1080 --wayland --unsafe-mode` inside `dbus-run-session`.
+Note (verified on the dev machine, 2026-12-09): gdbus marshals an empty errors
+array as `(@as [],)`, **not** `([],)` — verification scripts should accept both
+forms (as `scripts/reload.sh` does).
+
+Tests (Shell 50+): `gnome-shell-test-tool --extension pkg.zip tests/test.js` is
+a separate, still-valid path (**unverified live**); `gnome-shell-test-tool
+--devkit` is dead on the dev machine (it forwards to the rejected `--devkit`
+flag). The smoke-test pattern is the headless harness in §6 item 1.
 
 ## 7. Packaging & publishing
 
@@ -217,11 +275,14 @@ gnome-extensions enable <uuid>
 
 ## 8. Gotchas checklist
 
-1. disable/enable never re-reads JS (ESM cache) — design the loop around
-   devkit/reloader.
-2. Fresh installs are discovered at shell startup only.
+1. disable/enable never re-reads JS (ESM cache) — design the loop around a
+   fresh shell process (headless harness baseline; devkit/nested window where
+   the build has it).
+2. Fresh installs are discovered at shell startup only (verified on the dev
+   machine, 2026-12-09, 51.1: no hot-discovery).
 3. `disable()` must be synchronous in 51 and clean everything.
-4. No `Alt+F2 r`, no X11 restart, `--nested` → `--devkit`.
+4. No `Alt+F2 r`, no X11 restart; `--nested` gone since 49, `--devkit` only on
+   `HAVE_DEVKIT` builds — GNOME 50+ plain builds cannot run nested at all.
 5. `ReloadExtension` D-Bus is a stub.
 6. St `vertical` gone in 51 → `orientation` (but prefer menu-stacked rows).
 7. `cr.$dispose()` in every `vfunc_repaint()`.
@@ -235,14 +296,25 @@ gnome-extensions enable <uuid>
 14. Keep code minimal and explainable (EGO anti-AI-generated policy).
 15. `shell-version` must not claim unreleased versions.
 16. UUID namespace must be personal (`@malyshevio.github.io`), never `gnome.org`.
+17. `GNOME_SHELL_EXTENSIONS_PATH` is a no-op (verified on the dev machine,
+    2026-12-09) — discovery is the `~/.local/share/gnome-shell/extensions/`
+    symlink via XDG data dirs only.
+18. gdbus renders an empty errors array as `(@as [],)`, not `([],)` — accept
+    both in verification scripts.
 
 ## 9. Unverified / open
 
-- Whether GNOME 51 `gnome-extensions install` hot-discovers extensions
-  (assume: no).
-- Exact `--devkit` flag syntax variations across distros (gjs.guide shows
-  `dbus-run-session gnome-shell --devkit --wayland`; needs a live check on the
-  dev machine).
 - Soup version pinning inside the shell process (practice says 3.0; no
   explicit doc guarantee).
 - Extension Manager "reload": no such feature found in its docs.
+- `gnome-shell-test-tool --extension pkg.zip tests/test.js` (Shell 50+): a
+  separate path that has not been run live (the `--devkit` variant of the tool
+  is verified dead on the dev machine).
+- EGO review turnaround, and how review treats our packaging choices
+  (`gnome-extensions upload`, `--extra-source` layout) — untried end-to-end.
+
+Resolved by machine verification (sprint 001, 2026-12-09) — kept for the
+record: no hot-discovery on 51 (a post-startup symlink stays invisible);
+`--devkit`/`--nested` rejected on the dev machine's build, so the working JS
+loop is the headless fresh-process harness; `GNOME_SHELL_EXTENSIONS_PATH` is a
+no-op; `dbus-run-session gnome-shell --wayland` is not nested (EBUSY).
