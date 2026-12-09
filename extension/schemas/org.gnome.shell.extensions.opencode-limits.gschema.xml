@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.opencode-limits" path="/org/gnome/shell/extensions/opencode-limits/">
+    <key name="api-key" type="s">
+      <default>''</default>
+      <summary>OpenCode API key</summary>
+      <description>The API key used to query the OpenCode Go usage limits. It is stored only in GSettings and is never written to logs or displayed in plain text.</description>
+    </key>
+    <key name="polling-interval" type="i">
+      <range min="60" max="3600"/>
+      <default>300</default>
+      <summary>Polling interval in seconds</summary>
+      <description>How often to query the OpenCode Go usage limits, in seconds. Must be between 60 (one minute) and 3600; the default is 300 (five minutes).</description>
+    </key>
+  </schema>
+</schemalist>
