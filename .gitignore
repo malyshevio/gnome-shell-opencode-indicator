@@ -1,0 +1,14 @@
+# Build artifacts
+dist/
+*.compiled
+extension/schemas/gschemas.compiled
+
+# Editor/IDE droppings
+*~
+*.swp
+.DS_Store
+__pycache__/
+
+# Local test output
+/tmp/
+*.log
