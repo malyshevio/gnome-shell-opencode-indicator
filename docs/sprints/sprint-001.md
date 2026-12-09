@@ -6,8 +6,8 @@
 | Sprint | 001 (first sprint of the repo) |
 | Owner | `sprint-planner` (plan) / `coder` (execution) |
 | Created | 2026-12-09 |
-| Status | ⬜ planned |
-| Verification verdict | ⬜ pending (planner fills at cycle end) |
+| Status | ✅ done — verified 2026-12-09 (planner verdict PASS) |
+| Verification verdict | ✅ PASS — accepted 2026-12-09. All five M1 acceptance bullets hold on fresh automated evidence (S8 table + S1–S7 transcripts/screenshots in /tmp/opencode, corroborated by a planner code audit); standing caveats only: real-session first discovery needs one re-login (documented setup step) and interactive click/type checks remain optional user manual checks. |
 
 ## Goal
 
@@ -586,11 +586,22 @@ the coder reports results, the planner records the verdict)
 
 **Acceptance criteria:**
 
-- [ ] All five ROADMAP M1 acceptance bullets have recorded passing evidence.
-- [ ] 5× toggle leaves no indicator, no errors, no dangling sources/actors.
-- [ ] No key material and no `JS ERROR` in logs for the whole sprint window.
-- [ ] Test key removed from GSettings; sprint checkboxes all marked (or
-      blockers listed).
+- [x] All five ROADMAP M1 acceptance bullets have recorded passing evidence.
+      (Five-bullet table in the S8 feedback entry: (a)–(e) all PASS — (e) via
+      the headless fresh-process substitute for the impossible devkit nested
+      window, per the S3 finding.)
+- [x] 5× toggle leaves no indicator, no errors, no dangling sources/actors.
+      (Eval after every disable: `statusArea` `undefined`; leak sweep after
+      the toggles and after the final disable: `stateObj._indicator=null`,
+      `stageOpenCodeActors=0`; code audit: no GLib sources created at all;
+      9 clean enable/disable pairs, zero `JS ERROR` in the throwaway shell.)
+- [x] No key material and no `JS ERROR` in logs for the whole sprint window.
+      (Real-session journal since boot start ≈ sprint window: 0 key hits;
+      3 `JS ERROR` total — all from third-party extensions, 0 mentioning our
+      extension; harness logs clean outside `gsettings-raw:` CLI echoes.)
+- [x] Test key removed from GSettings; sprint checkboxes all marked (or
+      blockers listed). (`api-key` `''`, `polling-interval` `300`, dconf
+      empty for both; S1–S8 all marked.)
 
 **Verification (runnable):** the commands in steps 1–4 above; final summary
 pasted into "Coder feedback" for the planner's verdict.
@@ -1192,3 +1203,144 @@ Log watching throughout:
   indicator with the 3-bar popup (remember: this replaces the dev symlink —
   `./scripts/install-dev.sh` restores it). No blockers; scope unchanged
   (target file `scripts/pack.sh` only — no extension/ or schema changes).
+- S8: done. M1 acceptance sweep, clean-disable torture, log hygiene and
+  test-data reset executed in the throwaway headless fresh-process harness
+  (scripts /tmp/opencode/s8/{s8-test.sh,s8-inner.sh,s8-zip-inner.sh};
+  transcripts s8-test-output.log / s8-zip-output.log / s8-wrapper.log, shell
+  logs s8-shell.log / s8-zip-shell.log, screenshots s8-popup.png /
+  s8-prefs-1.png / s8-prefs-2.png; the user's session was never restarted —
+  only read-only `journalctl` queries touched it).
+  **Five-bullet ROADMAP M1 acceptance evidence:**
+
+  | # | ROADMAP M1 bullet | Verdict | Evidence (fresh S8 run, consolidating S1–S7) |
+  |---|---|---|---|
+  | (a) | installs and enables without errors on the dev machine (GNOME 51.1) | **PASS** | Fresh: dev-symlink discovery + `enable` exit 0 in the throwaway GNOME 51.1 Wayland shell, `GetExtensionErrors` `(@as [],)` after every enable; zip install → fresh-process DISCOVERY-OK, `enable` exit 0, errors `(@as [],)` (s8-zip-output.log). S2/S3/S7 agree. Caveat: the real session (also 51.1 Wayland) still needs one re-login for first discovery (S3: no hot-discovery on 51) — a documented setup step, not an enable error. |
+  | (b) | popup shows 3 bars | **PASS** | Fresh Eval: `items=4`, fills exactly `["width: 7em","width: 4em","width: 9.5em"]`, rows `5-hour/70% left`, `Weekly/40% left`, `Monthly/95% left` + action `Preferences`, rows non-reactive; screenshot s8-popup.png visually shows the 3 bars with distinct fill lengths + Preferences. Consolidates S5. |
+  | (c) | key saved in prefs persists | **PASS** | S6: write-through via the real prefs.js binding (`row.text→api-key`), masked `Adw.PasswordEntryRow`, persistence across reopen + reload.sh (probe + screenshots). Fresh S8 spot-check: CLI-set `'dummy-test-key-m1'` + `120` → prefs shows masked 17-char value + 120 (s8-prefs-1.png) → close → `./scripts/reload.sh` (exit 0, no restart) → reopen shows the same (s8-prefs-2.png); `gsettings-raw:` round-trip after reopen → `'dummy-test-key-m1'`/`120`. Reset afterwards (below). |
+  | (d) | `gnome-extensions pack extension/` produces a working zip | **PASS** | Fresh: literal `gnome-extensions pack extension/` exit 0 (zip to CWD; 5 source entries + `schemas/` dir entry, no `gschemas.compiled` — S7 branch 1), `./scripts/pack.sh` → `OK: zip audit passed (5 required entries present, nothing unexpected)`; the plain zip then installed (`install --force --print-uuid` exit 0; installed dir's `schemas/gschemas.compiled` auto-compiled at install), fresh-process DISCOVERY-OK, `enable` exit 0, errors `(@as [],)`, Eval `items=4` + exact styles, clean disable, indicator `undefined`, zero `JS ERROR` (s8-zip-output.log). S7 ran both zips (plain + dist) the same way. |
+  | (e) | reload path: CSS/prefs need no restart; JS needs no logout (devkit) | **PASS** (S3 caveat) | CSS, fresh: stylesheet-only edit `0.6em→2em` + `./scripts/reload.sh` (exit 0, no restart) → track height 7.2px→24px with bar styles unchanged; revert + reload → 7.2px; `extension.js` md5 unchanged throughout, `stylesheet.css` md5 restored. Prefs hot: each prefs open spawns a fresh service process (PID diff printed) that re-imports prefs.js — no restart (fresh + S6). JS without logout: fresh-process headless shell picks up JS changes while the real session keeps running (S3/S4 substance); the criterion's literal devkit mechanism is impossible on this machine (S3: `--devkit`/`--nested` rejected on this Solus 51.1 build; GNOME 50+ cannot nest) — the headless fresh-process loop is the substitute and satisfies "no logout". |
+
+  **Clean-disable torture (enable→disable ×5, one throwaway shell):** all 5
+  toggles `enable-exit=0 disable-exit=0`; `GetExtensionErrors` `(@as [],)`
+  after every enable AND every disable; after every disable Eval reports
+  `Main.panel.statusArea['opencode-limits@malyshevio.github.io']` →
+  `undefined`. Leak sweep after the toggles and again after the final
+  disable: `LEAK statusArea=undefined stateObj._indicator=null
+  stageOpenCodeActors=0` (recursive walk of `global.get_stage()` finds no
+  actor with an `opencode-limits*` style class). GLib sources: source audit
+  `grep -nE 'timeout_add|idle_add|Source\.new|Meta\.later|GLib\.'
+  extension/extension.js extension/prefs.js` → **no matches** — the
+  extension creates no GLib sources at all, so none can dangle (no runtime
+  source-enumeration API is observable in Eval; the audit is the evidence).
+  Throwaway shell log across all toggles + sweeps: exactly 18
+  `[OpenCode Limits] … enabled/disabled` lines (9 clean pairs, no orphans)
+  and **zero `JS ERROR`** (zero `Gjs-CRITICAL` too).
+  **Log hygiene (whole sprint window = current boot,
+  `journalctl --since '2026-12-09 11:00:00'`):** `dummy-test-key-m1` = 0
+  and `write-test-m1` = 0 occurrences in the real journal (all units);
+  harness logs (both transcripts, both shell logs, both prefs logs): 0 key
+  hits outside `gsettings-raw:`-prefixed CLI echo lines (the allowed
+  exception). `JS ERROR` for `/usr/bin/gnome-shell` + `/usr/bin/gjs` in the
+  window: 3 lines total, **0 mentioning our extension** — all 3 attributed
+  to third-party extensions by their stack traces
+  (`custom-hot-corners-extended@G-dH.github.com` "No property vertical on
+  StBoxLayout" ×1 — exactly the Shell-51 removal our code avoids;
+  `tilingshell@ferrarodomenico.com` `selected[lastWs…]` ×2). Harness
+  `JS ERROR` greps are 0 in every log; the hygiene counters show 1–2 only
+  because the transcripts' own echo labels contain the literal string
+  "JS ERROR" (verified: the grep hits are the label lines themselves).
+  **Test-data reset:** `gsettings get` → `api-key` `''`, `polling-interval`
+  `300`; `dconf read` of both keys is empty — no test data anywhere. Dev
+  symlink restored after the zip test; repo tree clean (no stray zips;
+  `dist/` deliverable intact; extension/ files md5-identical to pre-run).
+  **S2 plan self-conflict — resolved evidence (for the verdict):** the
+  plan's literal `grep -n 'async disable' extension/extension.js` matches
+  exactly one line — `67:        // must stay synchronous: async disable()
+  throws on Shell 51` — i.e. the plan-mandated comment itself, which is the
+  self-conflict. The comment-aware check
+  `grep -nE 'async[[:space:]]+disable' extension/extension.js | grep -vE '^[0-9]+:[[:space:]]*//'`
+  outputs **nothing** (`SYNC-DISABLE-OK`): `disable()` is a plain
+  synchronous method and runs clean on Shell 51.1 (where an async
+  `disable()` throws). Planner: close by rewording the comment or the check
+  (suggestion from S2 stands).
+  **Harness notes:** (i) `gnome-extensions install` of a zip replaces the
+  dev symlink with a real dir (S7 finding, re-confirmed); the S8 wrapper's
+  restore then hit `install-dev.sh`'s deliberate refusal to clobber a
+  non-symlink target (S3 safety valve) — resolved by removing the
+  zip-installed dir (evidence already in s8-zip-output.log) and re-running
+  `install-dev.sh` (`RESTORE-OK`). Worth a one-line note in the
+  install-dev.sh/pack.sh docs: restoring after a zip install needs
+  `rm -rf <extdir>` first (or install-dev.sh gains a `--replace-zip-install`
+  flag later — planner's call). (ii) Everything ran in throwaway
+  `dbus-run-session` + `gnome-shell --headless --no-x11 --virtual-monitor
+  1920x1080 --wayland --unsafe-mode` sessions. Manual checks for the user
+  remain the interactive ones listed in S4–S6 (real click/Esc flow, literal
+  typing, copy-block) — optional; everything above is automated evidence.
+  No blockers; scope unchanged (verification only — no extension/, scripts/
+  or schema changes).
+
+---
+
+## Planner verdict (2026-12-09)
+
+**Overall: ✅ PASS — M1 accepted.** Per-bullet basis against the ROADMAP M1
+acceptance paragraph (evidence quality independently sanity-checked by the
+planner: code audit of `extension/` + `scripts/` matches every claim —
+synchronous `disable()`, zero GLib sources, zero Gtk/Adw in shell code,
+byte-exact metadata, fill widths `7em`/`4em`/`9.5em` reproduced from
+`fillWidthStyle`):
+
+| ROADMAP M1 bullet | Verdict | Basis (planner check of the S8 + S1–S7 evidence) |
+|---|---|---|
+| installs and enables without errors (GNOME 51.1) | ✅ proven | S8 fresh run: dev-symlink + zip paths both discovery-OK, `enable` exit 0, `GetExtensionErrors` `(@as [],)` after every enable (s8-{test,zip}-output.log); S2/S3/S7 agree. Caveat: real-session first discovery needs one re-login (S3: no hot-discovery on 51) — documented setup step, not an enable error. |
+| popup shows 3 bars | ✅ proven | Fresh Eval `items=4`, fills exactly `["width: 7em","width: 4em","width: 9.5em"]`, labels `5-hour/70% left`, `Weekly/40% left`, `Monthly/95% left` + `Preferences`; screenshot s8-popup.png; S5 geometry 84/48/114 px vs 120 px track = 0.7/0.4/0.95. |
+| key saved in prefs persists | ✅ proven | S6 real-prefs.js binding probe (write `row.text→api-key`, read back), masked `Adw_PasswordEntryRow` (row class + dot-rendering screenshots), persistence across window reopen **and** `reload.sh` (fresh service PID); S8 spot-check repeats it (s8-prefs-{1,2}.png). |
+| plain `gnome-extensions pack extension/` produces a working zip | ✅ proven | Literal plain pack exit 0; **both** zips (plain + `pack.sh` `dist/`) install+enable in a fresh shell: errors empty, Eval `items=4` + exact styles, clean disable (s8-zip-output.log; S7 runs 1–2). Schemas auto-compile at install (S7 branch 1). Wording note: plain pack writes the zip to the CWD, `pack.sh` puts it in `dist/`. |
+| reload path: CSS/prefs no restart; JS no logout | ✅ proven (S3 caveat) | CSS hot path fresh: stylesheet-only edit + `reload.sh` → 7.2→24 px track, md5 proves JS untouched, revert restores (s5-css-hot.png). Prefs hot: fresh service process per open re-imports prefs.js (PID diff). JS without logout: headless fresh-process loop (the sanctioned substitute — literal devkit nested window is impossible on plain GNOME 50+ builds, S3; research §6/§9 already updated). |
+
+**Ratified deviations/decisions** (all flagged "for planner"):
+
+- **S5 A** — `x_expand/x_align: START` + `y_expand/y_align: FILL` on the fill
+  bins: ratified. `ClutterBinLayout` centers non-expanding children; left
+  anchoring + fill-height matching is correct progress-bar semantics.
+- **S5 B** — CSS `height: 0.6em` is a floor; effective bar height = menu-row
+  content height (~17 px): ratified as accepted M1 behavior. Thinner bars
+  (row padding or non-row layout) recorded as an **M4** item.
+- **S5 C** — theme colors: rgba/hex literals only for 45–51 (`alpha(@theme_*,…)`
+  breaks stylesheet parse on 51; `@theme_*` undefined on 51). Version-gated
+  `-st-accent-color` upgrade (needs JS-selected stylesheet or injected style)
+  deferred to **M4** with the CSS-lab data. Ratified.
+- **S6 A** — API-key hint as the group description (no `placeholder-text`
+  property on `Adw.PasswordEntryRow` in libadwaita 1.10): ratified.
+- **S6 B** — `digits: 0` on the SpinRow: ratified (harmless determinism).
+- **S7 A** — packer segfault on missing `--out-dir` → `mkdir -p dist` in
+  `pack.sh`: ratified; recorded in `docs/research/gnome-shell.md` §7.
+- **S7 B** — packer stricter than research §7 (filters stray files,
+  `schemas/` → `*.gschema.xml` only): ratified; research §7 updated.
+- **S7 C** — `--extra-source=lib` gated on `lib/` being **non-empty** (empty
+  `lib/` leaks a bare dir entry): ratified; M2 unaffected.
+- **S7 D** — `po/*`/`locale/*` in the audit whitelist (`po/`→`locale/`
+  msgfmt; empty-`locale/` leak is the sibling of C): ratified (i18n-ready).
+- **S7 branch 1** — `gnome-extensions install` auto-compiles schemas ⇒
+  5-entry audit, `gschemas.compiled` optional-reported: ratified (verified
+  end-to-end twice; the pre-approved branch-3 contingency was not needed).
+- **S3** — nested window impossible on plain GNOME 50+ builds; headless
+  fresh-process harness is the sanctioned dev-loop substitute (satisfies
+  "JS changes need no logout" in substance): ratified; research §6/§9 and the
+  sprint's dev-loop rows already reflect it.
+- **S2 `async disable` grep self-conflict — CLOSED.** The plan-mandated
+  comment contains the literal string the plan's verbatim grep checks for;
+  the comment-aware grep (`grep -nE 'async[[:space:]]+disable' … | grep -vE
+  '^[0-9]+:[[:space:]]*//'`) is clean and `disable()` runs as a plain
+  synchronous method on Shell 51.1 (where async throws). The comment stays
+  (it carries the load-bearing "why"); the comment-aware grep is the
+  standard check. **Recommendation to `sprint-planner`:** reword the plan
+  snippet to the comment-aware form in the next cycle's templates.
+
+**Open items moved to ROADMAP "Risks / open items"** (non-blocking): user
+interactive manual checks (click/Esc flow, literal typing, copy-block) after
+the first re-login; zip-install-replaces-symlink restore note
+(`rm -rf <extdir>` before `install-dev.sh`, or a future
+`--replace-zip-install` flag); M4 items from S5 B/C; i18n `po/`/`locale/`
+leak note; resolved-devkit and discovery risk entries reworded to match
+verified reality.

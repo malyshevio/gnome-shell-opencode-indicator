@@ -262,6 +262,25 @@ gnome-extensions enable <uuid>
 - `pack` includes only `extension.js`, `metadata.json`, `prefs.js`,
   `stylesheet*.css`, `schemas/`, `po/` — **everything else needs
   `--extra-source`** (classic packaging bug; verify zip contents).
+- **Packer behavior verified on the dev machine (gnome-extensions 51.1,
+  gjs 1.90.1 — sprint 001 / S7, 2026-12-09):**
+  - `pack --out-dir=<dir>` **segfaults (exit 139)** when the out-dir does not
+    exist (5 observed crashes) — `mkdir -p` it first (`scripts/pack.sh` does).
+  - The packer is stricter than the bullet above suggests: it ships
+    `stylesheet.css` + `stylesheet-dark.css`/`stylesheet-light.css` and
+    filters `schemas/` to `*.gschema.xml` only — stray files in `extension/`
+    (`extension.js~`, `schemas/stray.txt`, `stylesheet-junk.css`) do NOT ship.
+  - The zip does **not** contain `schemas/gschemas.compiled` even when the
+    checkout has one; `gnome-extensions install` compiles schemas at install
+    time (verified: the installed dir gains a fresh `gschemas.compiled`) —
+    so a 5-entry zip is a working zip.
+  - `--extra-source=lib` with an **empty** `lib/` leaks a bare `lib/`
+    directory entry into the zip — gate the flag on `lib/` being non-empty.
+  - `po/` is msgfmt-compiled into `locale/` in the zip; a `po/` without
+    `.po` files leaks an empty `locale/` entry (sibling of the `lib/` leak).
+  - `gnome-extensions install` of a zip **replaces** a dev symlink at the
+    extension dir with a real directory; `install-dev.sh` refuses to clobber
+    a non-symlink, so `rm -rf` the dir before restoring the symlink.
 - `gnome-extensions upload --accept-tos` (Shell 49+) uploads to EGO directly.
 - EGO review essentials: GPL-compatible license (GPL-3.0-or-later OK);
   **"Extensions must not be AI-generated"** — AI assistance is allowed as a
