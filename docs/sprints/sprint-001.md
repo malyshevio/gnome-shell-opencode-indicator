@@ -299,16 +299,25 @@ shell (see S3 / Context) and note it in the checkbox.
 
 **Acceptance criteria:**
 
-- [ ] `./scripts/install-dev.sh` exits 0, is idempotent (second run also
+- [x] `./scripts/install-dev.sh` exits 0, is idempotent (second run also
       exits 0), and the symlink target contains a compiled `schemas/gschemas.compiled`.
-- [ ] `./scripts/reload.sh` exits 0 on an enabled extension and prints the
-      (empty) error list.
-- [ ] `./scripts/devkit.sh` opens a nested shell window (or, if impossible,
+- [x] `./scripts/reload.sh` exits 0 on an enabled extension and prints the
+      (empty) error list. (Proven end-to-end in a throwaway headless session
+      where the extension is discovered+enabled; the real session still needs
+      one first-discovery startup — see S3 feedback.)
+- [x] `./scripts/devkit.sh` opens a nested shell window (or, if impossible,
       exits non-zero with the documented fallback and the probe log shows
       which flags were rejected) and prints the mode actually used.
-- [ ] Inside the nested shell, the extension is discoverable and
+      (**"If impossible" branch taken on this machine** — nested windowed
+      shell is not possible on Solus 51.1; see S3 feedback.)
+- [x] Inside the nested shell, the extension is discoverable and
       `gnome-extensions enable opencode-limits@malyshevio.github.io` works —
-      **without logging out of the real session**.
+      **without logging out of the real session**. (Proven headlessly per
+      orchestrator instruction: throwaway `dbus-run-session` +
+      `gnome-shell --headless` with the symlink present → discovery OK,
+      enable exit 0, `GetExtensionErrors` empty, disable exit 0. The
+      interactive nested-window flow is impossible on this machine and stays
+      a manual check on nested-capable builds.)
 
 **Verification (runnable):**
 
@@ -677,3 +686,88 @@ Log watching throughout:
   session after the next re-login, `gnome-extensions enable` +
   `gnome-extensions prefs` should show the same "OpenCode Limits" /
   "Settings arrive in S6" window. No blockers.
+- S3: done. Created `scripts/install-dev.sh` (symlinks `extension/` into
+  `~/.local/share/gnome-shell/extensions/<uuid>` with `ln -sfn`, refuses to
+  clobber a non-symlink target, runs `glib-compile-schemas --strict` on the
+  checkout schema dir, prints the first-discovery/enable note),
+  `scripts/reload.sh` (discovery check with first-discovery hint, disable only
+  if currently enabled + enable, `GetExtensionErrors` gdbus check, clear
+  OK/FAIL output, notes that JS is not re-read here), `scripts/devkit.sh`
+  (runtime flag probe `--devkit` → `--nested` → `--wayland` via `--version`
+  probes with a printed probe log, prints the chosen mode and the enable
+  command, exports `G_MESSAGES_DEBUG=all SHELL_DEBUG=all
+  GNOME_SHELL_EXTENSIONS_PATH=<checkout>`, launch-watch, documented
+  `gnome-shell-test-tool`/`--headless` last-resort fallback). All:
+  `#!/usr/bin/env bash`, `set -euo pipefail`, repo root from `$0` (verified
+  from foreign cwd), executable bit, no secret material anywhere (the scripts
+  never read settings values).
+  **Probe results (verified live):** `gnome-shell --devkit --version` →
+  REJECTED ("Unknown option --devkit"); `gnome-shell --nested --version` →
+  REJECTED ("Unknown option --nested"); `gnome-shell --wayland --version` →
+  ACCEPTED (GNOME Shell 51.1) — but the real launch
+  `dbus-run-session gnome-shell --wayland` runs as a **full display server**
+  ("Running GNOME Shell (using mutter 51.1) as a Wayland display server") and
+  dies at startup: "Failed to setup: Failed to take control of the session:
+  GDBus.Error:System.Error.EBUSY: Device or resource busy", exit 1.
+  **⚠ Plan hypothesis disproven (Risk #1 triggers):** plain
+  `dbus-run-session gnome-shell --wayland` is **NOT** nested-by-default on
+  this machine despite the `--display-server` help text. Root cause found in
+  upstream source + third-party confirmation (GNOME/mutter
+  `src/core/meta-context-main.c`: `--devkit` exists only `#ifdef HAVE_DEVKIT`,
+  which this Solus build lacks; `--nested` was removed upstream in GNOME
+  49/50; GNOME 50+ cannot run nested in a window inside another compositor at
+  all — cf. ianepreston/nixos#439 with identical EBUSY findings on 50.2).
+  `gnome-shell-test-tool --devkit` is equally dead (it just forwards
+  `--devkit` to gnome-shell → "Unknown option"); its `--headless` path works.
+  ⇒ **No nested-window dev loop is possible on this machine.** `devkit.sh`
+  now takes the acceptance criterion's "if impossible" branch: launch-watch
+  detects the immediate death, prints the complete probe log (flags
+  used/rejected + `launch probe: … -> FAILED (exit 1: Failed to setup: …)`)
+  and the documented fallbacks (`gnome-shell-test-tool --headless
+  --extension … tests/test.js`, headless smoke pattern, re-login), exits 1.
+  On nested-capable builds (45–48 `--nested`, HAVE_DEVKIT builds `--devkit`)
+  the same script launches the windowed nested shell as planned.
+  **Planner/sprint-planner actions requested (research docs are yours):**
+  (a) update `docs/research/gnome-shell.md` §6/§9 "devkit nested shell" claim
+  for this machine (nested window impossible; headless fresh-process loop is
+  the working substitute — it *does* satisfy "JS iteration without logout"
+  mechanically: fresh process per edit + logs/screenshot, just no clickable
+  window); S4–S8 "nested shell per JS edit" rows may need re-scoping to
+  "headless shell per JS edit" + Looking Glass/screenshot evidence, and the
+  interactive click checks moved to manual/re-login; (b) plan verification
+  snippets and acceptance wording say `GetExtensionErrors` → `([],)` but
+  gdbus renders the empty list as `(@as [],)` on this machine — `reload.sh`
+  accepts both; the S2/S4/S8 snippets should too; (c) `GNOME_SHELL_EXTENSIONS_PATH`
+  is a **no-op** on this build (zero references in shell/mutter/gjs binaries
+  and gresource JS — discovery is purely `~/.local/share/gnome-shell/extensions`
+  via XDG data dirs) — still exported in `devkit.sh` per the plan, harmless.
+  **Verification outputs:** (1) `install-dev.sh` ×2 → both exit 0
+  (IDEMPOTENT-OK), symlink resolves to `<repo>/extension`, `schemas/gschemas.compiled`
+  present through it; cwd-independence checked from `/tmp`. (2) `reload.sh`
+  end-to-end in a throwaway `dbus-run-session` + `gnome-shell --headless
+  --no-x11 --virtual-monitor 1920x1080 --wayland --unsafe-mode` (user session
+  untouched; harness in /tmp/opencode/s3-{inner,test}.sh per S2 precedent):
+  `OK: disabled` / `OK: enabled` / `GetExtensionErrors: (@as [],)` / `OK:
+  reload done` / `reload.sh exit: 0`; **in the real session it currently
+  exits 1 by design** with the first-discovery hint — the symlink was created
+  after the session started and GNOME 51 has no hot-discovery (verified: no
+  file monitor in `extensionSystem.js` `collectFromDatadirs` scan, and
+  re-creating the symlink does not make `gnome-extensions list` see it) —
+  one re-login or nested/headless shell is required first, as the plan says.
+  (3) `devkit.sh` → probe log + `launch probe: … FAILED (exit 1: Failed to
+  setup: Failed to take control of the session: … EBUSY …)` + fallback text,
+  exit 1; nothing was left running and **no nested window ever appeared**
+  (it dies before mapping a window — the user's screen was not disturbed).
+  (4) Headless criterion proof (fresh process = the nested-shell substance):
+  DISCOVERY-OK, `gnome-extensions enable` exit 0, `GetExtensionErrors`
+  `(@as [],)` after enable and after disable, disable exit 0, zero `JS ERROR`
+  in the shell log. `gnome-extensions pack extension/` still exits 0.
+  No secrets touched; scripts grep clean of key material.
+  **Manual checks for the user:** (a) after the next re-login run
+  `./scripts/reload.sh` in the real session — expect `OK: enabled` + empty
+  error list (first discovery then works); (b) on a nested-capable machine or
+  future build, `./scripts/devkit.sh` should show a desktop window where
+  `gnome-extensions enable opencode-limits@malyshevio.github.io` puts the
+  (stub) icon in the nested panel. No blockers for S4+ code work — the
+  headless loop covers logic verification; only interactive click checks need
+  the manual path. Scope unchanged: no pack.sh (S7), no extension/ changes.
