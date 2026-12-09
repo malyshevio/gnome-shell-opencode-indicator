@@ -15,10 +15,27 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+(nothing yet)
+
+## [0.1.0] - 2026-12-09
+
+First milestone (M1 — scaffold): a working, packable extension with panel
+indicator, popup, placeholder bars and a persisted settings window.
+
 ### Added
 
+- Extension skeleton for GNOME Shell 45–51 (`metadata.json`, `extension.js`
+  with synchronous `disable()`, `prefs.js`, `stylesheet.css`).
+- Panel indicator with popup: three placeholder usage bars (5-hour / weekly /
+  monthly, demo values 70/40/95% remaining) and a Preferences action.
+- Preferences window (GTK4/libadwaita): masked `Adw.PasswordEntryRow` for the
+  API key and `Adw.SpinRow` for the polling interval (60–3600 s), both bound
+  to GSettings.
 - GSettings schema `org.gnome.shell.extensions.opencode-limits`
-  (`api-key`, `polling-interval`) — sprint 001, task S1.
+  (`api-key`, `polling-interval`).
+- Dev-loop scripts: `install-dev.sh`, `reload.sh`, `devkit.sh` (runtime flag
+  probe with documented fallbacks), `pack.sh` (zip audit that fails loudly on
+  missing/unexpected entries).
 - Project planning: `AGENTS.md` (workflow: planner / sprint-planner / coder),
   `README.md` (goals, project map), `ROADMAP.md` (milestones M1–M5).
 - Verified research: `docs/research/opencode-api.md` (usage API, auth sources,
@@ -26,4 +43,5 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   facts, dev loop, gotchas).
 - OpenCode workflow: `.opencode/agents/{planner,sprint-planner,coder}.md`,
   `.opencode/commands/sprint.md`.
-- Sprint plan `docs/sprints/sprint-001.md` (M1 scaffold).
+- Sprint plan `docs/sprints/sprint-001.md` with per-task evidence and the
+  M1 acceptance verdict.
