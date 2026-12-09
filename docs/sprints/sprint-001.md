@@ -533,11 +533,11 @@ journalctl -o cat /usr/bin/gjs --since '-5 min' | grep -c 'dummy-test-key-m1' ||
 
 **Acceptance criteria:**
 
-- [ ] `gnome-extensions pack extension/` (literal, plain, from repo root)
+- [x] `gnome-extensions pack extension/` (literal, plain, from repo root)
       exits 0 and produces `dist/opencode-limits@malyshevio.github.io.shell-extension.zip`.
-- [ ] The zip contains all six entries listed above and nothing unexpected
+- [x] The zip contains all six entries listed above and nothing unexpected
       (no `docs/`, no `scripts/`, no editor droppings).
-- [ ] The zip installs and enables in a fresh nested shell:
+- [x] The zip installs and enables in a fresh nested shell:
       `gnome-extensions install --force --print-uuid <zip>` then enable →
       indicator appears, `GetExtensionErrors` empty. ("Working zip".)
 
@@ -1083,3 +1083,112 @@ Log watching throughout:
   data: `… reset … api-key` and `… reset … polling-interval`.
   No blockers; scope unchanged (target file `extension/prefs.js` only — no
   extension.js, schema, scripts or metadata changes).
+- S7: done. Created `scripts/pack.sh` (executable, `#!/usr/bin/env bash`,
+  `set -euo pipefail`, repo root from `$0` — verified from a foreign cwd):
+  (1) `glib-compile-schemas --strict extension/schemas/` always (the checkout
+  keeps a compiled schema for the dev symlink; the file is NOT shipped — see
+  decision below), (2) `gnome-extensions pack --force --out-dir=dist
+  extension/` with `--extra-source=lib` **only when `extension/lib/` exists
+  AND contains at least one file** (M2 readiness; see finding C for why
+  "and non-empty" is load-bearing), (3) zip audit via `unzip -Z1`: 5 required
+  entries — `metadata.json`, `extension.js`, `prefs.js`, `stylesheet.css`,
+  `schemas/org.gnome.shell.extensions.opencode-limits.gschema.xml` — must be
+  present (`FAIL` + zip listing + missing list otherwise), and every entry
+  must match the known-good whitelist (the 5 + `schemas/gschemas.compiled` +
+  `stylesheet-dark.css`/`stylesheet-light.css` + `po/*`/`locale/*` + `lib/*`
+  only when deliberately shipped); anything else (docs/, scripts/, editor
+  droppings, empty-`lib/` leaks) fails loudly with the unexpected list,
+  (4) summary notes (`gschemas.compiled` present/absent — optional either
+  way; `lib/` shipped or not), zip path + install-command reminder +
+  "installing the zip replaces the dev symlink, restore with
+  ./scripts/install-dev.sh".
+  **Decision-tree outcome (Risk #4 / finding D) — BRANCH 1, please ratify:**
+  the plain pack zip (verified: 6 zip entries, no `schemas/gschemas.compiled`)
+  **installs and enables correctly without compiled schemas**: in the
+  throwaway headless shell (`dbus-run-session` + `gnome-shell --headless
+  --no-x11 --virtual-monitor 1920x1080 --wayland --unsafe-mode`; user session
+  untouched) `gnome-extensions install --force --print-uuid` → exit 0, the
+  installed dir contains `schemas/gschemas.compiled` with a fresh timestamp
+  although the zip had none (**AUTO-COMPILE-EVIDENCE: install compiles
+  schemas at install time**, the orchestrator's branch-1 hypothesis confirmed
+  on GNOME 51.1) → fresh-process DISCOVERY-OK, `enable` exit 0,
+  `GetExtensionErrors` `(@as [],)`, Eval `OK items=4
+  styles=["width: 7em","width: 4em","width: 9.5em"] action=Preferences`,
+  disable exit 0, errors still empty, indicator ABSENT, zero `JS ERROR`
+  (only the 2 expected `[OpenCode Limits] … enabled/disabled` lines).
+  ⇒ Branch 1 in full: audit requires the 5 source entries;
+  `schemas/gschemas.compiled` is OPTIONAL (reported if present — plain
+  `gnome-extensions pack` deliberately excludes it even when the checkout has
+  it, re-confirmed); `pack.sh` still runs `glib-compile-schemas --strict`
+  for the dev symlink. The pre-approved branch-3 contingency
+  (pre-pack compile + 6-entry assertion) was therefore NOT needed. The
+  ROADMAP criterion was verified end-to-end twice: literal
+  `gnome-extensions pack extension/` from repo root → exit 0, and BOTH zips
+  (the plain one and `pack.sh`'s `dist/` one) install+enable in a fresh
+  shell with the checks above. `gnome-extensions install` of a zip indeed
+  **replaces** the dev symlink with a real directory (confirmed); after each
+  test run the dev symlink was restored via `./scripts/install-dev.sh`
+  (`RESTORE-OK` ×2) and the zip-installed dir kept as evidence.
+  **New packer findings (planner/research-doc relevant):**
+  A. `gnome-extensions pack --out-dir=<dir>` **SEGFAULTS (exit 139)** when
+  the out-dir does not exist (gnome-extensions 51.1 / gjs 1.90.1; 5 observed
+  crashes across probes) — `pack.sh` `mkdir -p`'s `dist/` first. Worth a
+  research-doc note.
+  B. This build's packer is stricter than research §7's "stylesheet*.css /
+  schemas/" claim: it ships exactly `stylesheet.css` + `stylesheet-dark.css`
+  (and presumably `-light`) and filters `schemas/` to `*.gschema.xml` only —
+  stray files in `extension/` (e.g. `stylesheet-junk.css`, `schemas/stray.txt`,
+  `extension.js~`) do NOT ship. Good news for hygiene; the audit's
+  unexpected-detector is defense-in-depth and was proven with deliberately
+  broken zips (see verification).
+  C. `--extra-source=lib` with an **empty** `lib/` leaks a bare `lib/`
+  directory entry into the zip (empty-dir entry). This is exactly the
+  "empty `lib/` must not leak" hazard, so `pack.sh` gates `--extra-source=lib`
+  on `extension/lib/` being non-empty — a small refinement of the plan's
+  "if `extension/lib/` exists" (M2, which will put files in `lib/`, is
+  unaffected). Ratify please.
+  D. `po/` is compiled into `locale/` in the zip (msgfmt), and a `po/` with
+  no `.po` (e.g. only a `.pot`) leaks an empty `locale/` entry — sibling of
+  C. The audit whitelist allows `po/*`+`locale/*` so M-i18n won't false-alarm.
+  **Verification outputs (evidence in /tmp/opencode/s7/: s7-inner.sh,
+  s7-test.sh, s7-test-output.log (decision tree), s7-test-run2.log (dist-zip
+  run), v3/v5/v6-out.log (audit failures), v1/v2/v7-pack.log (clean runs),
+  installed-dir/ (zip-install evidence incl. auto-compiled schema)):**
+  (1) `./scripts/pack.sh` → exit 0, `OK: zip audit passed (5 required entries
+  present, nothing unexpected)`; zip at
+  `dist/opencode-limits@malyshevio.github.io.shell-extension.zip`; works from
+  a foreign cwd. (2) Audit catches a missing entry end-to-end: with
+  `extension/prefs.js` temporarily moved away, `pack.sh` exits 1 with the zip
+  listing and `FAIL: zip audit: missing required entries: - prefs.js`
+  (restored afterwards). (3) Audit catches unexpected entries: zip-injection
+  dry-runs through the real audit code (copies in /tmp differing only in a
+  pinned REPO_ROOT + one injection line) — a leaked `lib/` entry with
+  `LIB_SHIPPED=0` → `FAIL …  - lib/ (empty lib/ must not ship)`, exit 1;
+  injected `junk.txt` + `docs/notes.md` → `FAIL …  - junk.txt  - docs/notes.md`,
+  exit 1. (4) "Nothing unexpected" in the clean zips: listing is exactly the
+  5 required entries (+ empty `schemas/` dir entry); no `docs/`, `scripts/`,
+  editor droppings; empty `lib/` does not leak (verified in the zip listing
+  and via the packer probe C). (5) Decision tree + working-zip evidence as
+  above (run 1 = plain pack zip, run 2 = `pack.sh` dist zip — identical
+  results). (6) Real-session `journalctl` (gjs + gnome-shell, 80 min):
+  0 `JS ERROR`, 0 key-shaped lines. Repo tree left clean (no stray zips;
+  `extension/lib/` still empty; `dist/` zip is the deliverable, gitignored).
+  **Two plan-wording nuances (substance done, for the planner):** (i) bullet 1
+  says the literal plain pack "produces `dist/<zip>`" — literally it writes
+  the zip to the **CWD** (repo root here); `dist/<zip>` is what `pack.sh`
+  produces. Both paths verified; suggest rewording the bullet to "exits 0 and
+  produces a working zip (`pack.sh` puts it in `dist/`)". (ii) bullet 2's
+  "all six entries" is superseded by the branch-1 decision (5 required +
+  `gschemas.compiled` optional); the checkbox is marked on the substance.
+  The runnable verification block's `./scripts/devkit.sh` line exits 1 on
+  this machine by design (S3 finding: nested windows impossible); the fresh-
+  process headless harness is the substitute used for the install check.
+  **Manual checks for the user** (optional — everything above is automated):
+  (a) `./scripts/pack.sh` prints `OK: zip audit passed` and the install
+  commands; (b) in a real session after re-login,
+  `gnome-extensions install --force --print-uuid
+  dist/opencode-limits@malyshevio.github.io.shell-extension.zip` +
+  `gnome-extensions enable opencode-limits@malyshevio.github.io` shows the
+  indicator with the 3-bar popup (remember: this replaces the dev symlink —
+  `./scripts/install-dev.sh` restores it). No blockers; scope unchanged
+  (target file `scripts/pack.sh` only — no extension/ or schema changes).
