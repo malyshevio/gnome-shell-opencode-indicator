@@ -1,0 +1,679 @@
+# Sprint 001 — M1: Scaffold: indicator + popup + prefs (vertical slice)
+
+| Field | Value |
+|---|---|
+| Milestone | M1 (ROADMAP.md) |
+| Sprint | 001 (first sprint of the repo) |
+| Owner | `sprint-planner` (plan) / `coder` (execution) |
+| Created | 2026-12-09 |
+| Status | ⬜ planned |
+| Verification verdict | ⬜ pending (planner fills at cycle end) |
+
+## Goal
+
+When this sprint is done, `opencode-limits@malyshevio.github.io` installs and
+enables cleanly on the dev machine (GNOME Shell 51.1, Wayland), shows a panel
+indicator whose popup contains three placeholder usage bars (5-hour / weekly /
+monthly, static demo values, **no network**), has a prefs window that persists
+an API key and a polling interval in GSettings, ships working dev-loop scripts
+(`install-dev.sh`, `reload.sh`, `devkit.sh`, `pack.sh`), and packs into a
+working zip with plain `gnome-extensions pack extension/`.
+
+## Context
+
+### Sources of truth
+
+- `ROADMAP.md` → M1 scope and acceptance criteria (authoritative).
+- `docs/research/gnome-shell.md` — platform facts (verified 2026-12-09):
+  skeleton §1, version deltas §2, indicator/popup §3, GSettings §5, dev loop §6,
+  packaging §7, gotchas §8.
+- `docs/research/opencode-api.md` — API contract (used in M2+). **Not needed
+  this sprint: no HTTP, no Soup.** The only thing M1 takes from it is the key
+  semantics: the value stored in prefs is an API key that must never be logged
+  or printed (Security rules section).
+- `README.md` — project map; target layout `extension/{metadata.json,
+  extension.js, prefs.js, stylesheet.css, lib/, schemas/}`,
+  `scripts/{install-dev.sh,reload.sh,devkit.sh,pack.sh}`.
+
+### Skeleton APIs (research doc §1)
+
+`metadata.json` — use exactly:
+
+```json
+{
+  "uuid": "opencode-limits@malyshevio.github.io",
+  "name": "OpenCode Limits",
+  "description": "Shows OpenCode Go usage limits (5-hour, weekly, monthly) in the panel.",
+  "shell-version": ["45", "46", "47", "48", "49", "50", "51"],
+  "url": "https://github.com/malyshevio/gnome-shell-opencode-indicator",
+  "settings-schema": "org.gnome.shell.extensions.opencode-limits"
+}
+```
+
+- `extension.js` default-exports a class extending `Extension` (import:
+  `resource:///org/gnome/shell/extensions/extension.js`).
+- `prefs.js` default-exports a class extending `ExtensionPreferences` (import:
+  `resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js`).
+- Shell-side imports: `gi://…`, `resource:///org/gnome/shell/…` only.
+  **Hard rule: never import `Gtk`/`Adw` in `extension.js`, never import
+  `Clutter`/`St`/`Shell`/`Meta` in `prefs.js`** (separate processes; EGO
+  rejection).
+- **`disable()` must NOT be async** — since Shell 51 it throws (research §1,
+  gotcha 3). `enable()` may be async. `disable()` must destroy every actor,
+  disconnect every signal, remove every GLib source (EGO's #1 rejection
+  reason).
+- Logging: `this.getLogger()` exists on Shell 48+; for 45–47 fall back to
+  `console`. Gate or feature-detect. Keep logging sparse (EGO rule).
+
+### Popup construction (research §3)
+
+- Pattern: `PanelMenu.Button` → `Main.panel.addToStatusArea(uuid, indicator)`;
+  its `.menu` is a `PopupMenu`.
+- `PopupMenu.PopupBaseMenuItem({reactive: false})` is an `St.BoxLayout`
+  subclass — put `St` widgets inside with `add_child`.
+- `menu.addAction('Preferences', () => this.openPreferences())` for the prefs
+  entry.
+- Bars: **option A** — styled `St.Bin` track + `St.Bin` fill whose inline
+  `style` width is `fraction * widthEm + 'em'`. No cairo, no
+  `St.DrawingArea` (avoids the `cr.$dispose()` hazard entirely).
+
+### GNOME 51 compatibility rules (research §2, gotchas 6)
+
+- **St `vertical` is removed in Shell 51.** Build the popup as **menu-stacked
+  rows**: one `PopupBaseMenuItem` per bar (the menu stacks them vertically) —
+  no vertical `St.BoxLayout` needed at all. Where a vertical box is
+  unavoidable, use `orientation: Clutter.Orientation.VERTICAL` (48+) with a
+  version gate, or CSS.
+- `menu.close()` **with no arguments** is the portable call across 45–51
+  (51's `close({animate:false})` signature is not portable down).
+- Anything newer than 45 needs a version gate (`Config.PACKAGE_VERSION`).
+- `St.ButtonMask` renames in 51 — don't use button masks in M1 (rows are
+  non-reactive except the menu action).
+
+### GSettings (research §5)
+
+- Schema file `extension/schemas/org.gnome.shell.extensions.opencode-limits.gschema.xml`;
+  ID `org.gnome.shell.extensions.opencode-limits`, path
+  `/org/gnome/shell/extensions/opencode-limits/`.
+  Keys for M1 (names are the stable contract for M2/M3 — do not rename later):
+  - `api-key` — `s`, default `''`.
+  - `polling-interval` — `i`, default `300`, range `[60, 3600]` (AGENTS
+    networking rule: floor 1 min; stored but **unused until M2**).
+- Declare `"settings-schema"` in metadata → `this.getSettings()` works in both
+  `extension.js` and `prefs.js`.
+- Prefs rows: `Adw.PasswordEntryRow` for the key (hides text, blocks clipboard
+  copy — libadwaita ≥ 1.2), `Adw.SpinRow` (+ `Gtk.Adjustment`) for the
+  interval; bind with
+  `settings.bind('api-key', row, 'text', Gio.SettingsBindFlags.DEFAULT)` and
+  `settings.bind('polling-interval', spinRow, 'value', …)`.
+- **Symlinked checkout gotcha (gotcha 11):** `gnome-extensions pack` compiles
+  schemas for you, but when developing from a symlinked checkout you must run
+  `glib-compile-schemas schemas/` manually (that's what `install-dev.sh` does).
+
+### Packaging (research §7, gotcha 10)
+
+- `gnome-extensions pack` includes only `extension.js`, `metadata.json`,
+  `prefs.js`, `stylesheet*.css`, `schemas/`, `po/` — **everything else
+  silently needs `--extra-source`**.
+- **M1 decision:** keep all M1 code in `extension.js` / `prefs.js` — **do not
+  create `extension/lib/` yet** — so the ROADMAP acceptance criterion
+  "`gnome-extensions pack extension/` produces a working zip" holds with a
+  plain pack (no `--extra-source`). `pack.sh` must still implement
+  `--extra-source=lib` **conditionally** (if `extension/lib/` exists) so M2's
+  `lib/` can't ship broken. The S7 zip audit is what catches the classic bug.
+
+### Dev loop — verified live on the dev machine (2026-12-09, supersedes research §6 for this machine)
+
+Environment: Solus 4.9 (eopkg), GNOME Shell **51.1 Wayland**, gjs 1.90.1,
+`gnome-extensions` + Extension Manager installed, `glib-compile-schemas`,
+`dbus-run-session`, `gnome-shell-test-tool` all present. `extension/`,
+`scripts/`, `tests/` exist but are **empty**.
+
+- **`gnome-shell --devkit` is REJECTED on this build** — live check:
+  `gnome-shell --devkit --version` → `Failed to configure: Unknown option
+  --devkit`. `--nested` is rejected too. Full option list (from
+  `gnome-shell --help-all`): `--wayland`, `--no-x11`, `--wayland-display`,
+  `--display-server`, `--headless`, `--virtual-monitor`, `--profile`,
+  `--debug-control`, `--version`, `--mode`, `--list-modes`,
+  `--force-animations`.
+- `--display-server` help reads "Run as a full display server, **rather than
+  nested**" → the candidate nested invocation on this machine is plain
+  **`dbus-run-session gnome-shell --wayland`** (nested by default when run
+  inside a session). This must be confirmed live (S3). No `mutter-devkit` /
+  `mutter-dev-bin` package exists in eopkg (only `mutter`, `mutter-common`,
+  `magpie`).
+- JS changes (`extension.js`) are **never** re-read on disable→enable (ESM
+  module cache, research §6): a **new shell process** is required. The nested
+  shell provides that without logging out. CSS and prefs DO hot-reload:
+  `stylesheet.css` re-read on disable→enable; `prefs.js` re-imported each time
+  the prefs dialog reopens (the `org.gnome.Shell.Extensions` D-Bus service
+  exits ~2 s after close).
+- First discovery: a freshly installed extension is discovered at shell
+  startup (assume no hot-discover on 51 — unverified). After
+  `install-dev.sh`, try `gnome-extensions enable` in the current session; if
+  it fails with "does not exist", use the nested shell (a fresh process
+  discovers it) — a real-session re-login is a last resort only.
+- Logs: `journalctl -f -o cat /usr/bin/gnome-shell` (extension.js) and
+  `… /usr/bin/gjs` (prefs.js); filter with `| grep opencode-limits`.
+  Looking Glass: `Alt+F2` → `lg`; eval needs unsafe mode
+  (`global.context.unsafe_mode = true`); eval'd code cannot contain `import`.
+- D-Bus error check (verified interface):
+  ```bash
+  gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell \
+    --method org.gnome.Shell.Extensions.GetExtensionErrors \
+    "['opencode-limits@malyshevio.github.io']"
+  ```
+
+### Secrets rule (AGENTS + opencode-api.md)
+
+Never log/print the API key. During S6 testing use a **dummy value**
+(`dummy-test-key-m1`) so verification output may show it safely; never a real
+key. Key material must never appear in `journalctl` output (checked in S8).
+
+## Tasks
+
+Checkbox convention: the coder marks `- [x]` when done and appends any blocker
+to "Coder feedback" at the bottom. Acceptance criteria are binary.
+
+---
+
+### S1 — GSettings schema
+
+**Target files:** `extension/schemas/org.gnome.shell.extensions.opencode-limits.gschema.xml`
+
+**Implementation notes:**
+
+1. Create the schema with `id="org.gnome.shell.extensions.opencode-limits"`,
+   `path="/org/gnome/shell/extensions/opencode-limits/"`.
+2. Keys: `api-key` (`s`, default `''`), `polling-interval` (`i`, default
+   `300`, range `60`–`3600`). Add `<summary>`/`<description>` per key (English).
+3. Compile in place: `glib-compile-schemas --strict extension/schemas/` →
+   produces `extension/schemas/gschemas.compiled`.
+
+**Acceptance criteria:**
+
+- [x] `glib-compile-schemas --strict extension/schemas/` exits 0.
+- [x] `gschemas.compiled` exists in `extension/schemas/`.
+- [x] Both keys are readable/writable through the schema with the documented
+      defaults and range.
+
+**Verification (runnable):**
+
+```bash
+cd /home/god/github.com/malyshevio/gnome-shell-opencode-indicator
+glib-compile-schemas --strict extension/schemas/ && echo COMPILE-OK
+export GSETTINGS_SCHEMA_DIR=$PWD/extension/schemas
+gsettings get org.gnome.shell.extensions.opencode-limits api-key            # → ''
+gsettings get org.gnome.shell.extensions.opencode-limits polling-interval   # → 300
+gsettings range org.gnome.shell.extensions.opencode-limits polling-interval # → range i 60 3600
+gsettings set org.gnome.shell.extensions.opencode-limits polling-interval 120
+gsettings get org.gnome.shell.extensions.opencode-limits polling-interval   # → 120
+```
+
+---
+
+### S2 — Extension skeleton (metadata, minimal extension.js, prefs.js stub, stylesheet)
+
+**Target files:** `extension/metadata.json`, `extension/extension.js`,
+`extension/prefs.js`, `extension/stylesheet.css`
+
+**Implementation notes:**
+
+1. `metadata.json` — exactly the JSON in Context.
+2. `extension.js` — default-export `class extends Extension` with empty
+   `enable()` and **synchronous** `disable()` (add the comment
+   `// must stay synchronous: async disable() throws on Shell 51`).
+   Feature-detect logging: `this.getLogger ? this.getLogger() : console`, and
+   log exactly one line in each of enable/disable (sparse logging).
+3. `prefs.js` — default-export `class extends ExtensionPreferences` with
+   `fillPreferencesWindow(window)` adding one `Adw.PreferencesPage` +
+   `Adw.PreferencesGroup` titled "OpenCode Limits" with a placeholder
+   `Adw.ActionRow` ("Settings arrive in S6"). No `St`/`Clutter` imports.
+4. `stylesheet.css` — add the `.opencode-limits-*` class stubs (a comment per
+   class planned in S5); empty rules are fine.
+5. No `extension/lib/` (Context: plain-pack rule).
+
+**Acceptance criteria:**
+
+- [x] `metadata.json` is valid JSON and contains the exact UUID, schema ID and
+      `shell-version` 45–51 from Context.
+- [x] Extension enables and disables with **zero errors** in
+      `GetExtensionErrors` and no `JS ERROR`/stack traces in the journal.
+- [x] Prefs window opens and shows the placeholder group.
+- [x] `disable()` is not an async function (observable: source contains no
+      `async disable`).
+
+**Verification (runnable):**
+
+```bash
+cd /home/god/github.com/malyshevio/gnome-shell-opencode-indicator
+python3 -m json.tool extension/metadata.json >/dev/null && echo JSON-OK
+grep -n 'async disable' extension/extension.js && echo 'FAIL: async disable' || echo SYNC-DISABLE-OK
+./scripts/install-dev.sh        # from S3 if already done; else: ln -s $PWD/extension ~/.local/share/gnome-shell/extensions/opencode-limits@malyshevio.github.io
+gnome-extensions enable opencode-limits@malyshevio.github.io
+gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell \
+  --method org.gnome.Shell.Extensions.GetExtensionErrors \
+  "['opencode-limits@malyshevio.github.io']"   # expect: ([],)
+gnome-extensions prefs opencode-limits@malyshevio.github.io   # window shows "OpenCode Limits" group
+journalctl -o cat /usr/bin/gnome-shell --since '-2 min' | grep -i -E 'opencode|JS ERROR'  # expect no errors
+```
+
+If `gnome-extensions enable` says the extension does not exist: first
+discovery needs a fresh shell process — do the enable step inside the nested
+shell (see S3 / Context) and note it in the checkbox.
+
+---
+
+### S3 — Dev-loop scripts: install-dev.sh, reload.sh, devkit.sh
+
+**Target files:** `scripts/install-dev.sh`, `scripts/reload.sh`, `scripts/devkit.sh`
+(pack.sh comes in S7)
+
+**Implementation notes:**
+
+1. All scripts: `#!/usr/bin/env bash`, `set -euo pipefail`, work from any cwd
+   (resolve repo root from `$0`), executable bit set. Print clear
+   success/failure lines. No secrets ever echoed.
+2. `install-dev.sh` — symlink `extension/` into
+   `~/.local/share/gnome-shell/extensions/opencode-limits@malyshevio.github.io`
+   (idempotent; `ln -sfn`), then run
+   `glib-compile-schemas --strict` on the **checkout** schema dir (symlinked
+   checkout gotcha), then print the first-discovery note ("enable now; if
+   'does not exist', run scripts/devkit.sh or re-login once").
+3. `reload.sh` — `gnome-extensions disable` + `gnome-extensions enable` for
+   the UUID, then run the `GetExtensionErrors` gdbus check and print result.
+   Fastest path: CSS/prefs/settings changes only.
+4. `devkit.sh` — launch a nested shell for JS iteration, with a **runtime flag
+   probe** (Context: `--devkit` is rejected on this machine):
+   - try `gnome-shell --devkit --version`; if the option is accepted use
+     `dbus-run-session gnome-shell --devkit --wayland`;
+   - else use `dbus-run-session gnome-shell --wayland` (nested-by-default
+     candidate — `--display-server` help confirms default is nested);
+   - else (no nested window appears) fall back to printing the
+     `gnome-shell-test-tool` / `--headless` instructions and exit non-zero.
+   - Before launching: `export G_MESSAGES_DEBUG=all SHELL_DEBUG=all` and
+     `export GNOME_SHELL_EXTENSIONS_PATH` pointing at the checkout.
+   - Print which mode was chosen and the enable command to run inside.
+5. No `mutter-devkit` install step exists on Solus (eopkg) — the probe above
+   replaces it. Record the probe result in the script output.
+
+**Acceptance criteria:**
+
+- [ ] `./scripts/install-dev.sh` exits 0, is idempotent (second run also
+      exits 0), and the symlink target contains a compiled `schemas/gschemas.compiled`.
+- [ ] `./scripts/reload.sh` exits 0 on an enabled extension and prints the
+      (empty) error list.
+- [ ] `./scripts/devkit.sh` opens a nested shell window (or, if impossible,
+      exits non-zero with the documented fallback and the probe log shows
+      which flags were rejected) and prints the mode actually used.
+- [ ] Inside the nested shell, the extension is discoverable and
+      `gnome-extensions enable opencode-limits@malyshevio.github.io` works —
+      **without logging out of the real session**.
+
+**Verification (runnable):**
+
+```bash
+cd /home/god/github.com/malyshevio/gnome-shell-opencode-indicator
+./scripts/install-dev.sh && ./scripts/install-dev.sh && echo IDEMPOTENT-OK
+ls -l ~/.local/share/gnome-shell/extensions/opencode-limits@malyshevio.github.io/schemas/gschemas.compiled
+./scripts/reload.sh
+./scripts/devkit.sh     # a nested desktop window must appear; inside it:
+#   gnome-extensions enable opencode-limits@malyshevio.github.io
+#   # indicator appears in the nested panel
+# close the nested window; the real session was never restarted
+```
+
+---
+
+### S4 — Panel indicator + popup menu skeleton
+
+**Target files:** `extension/extension.js`, `extension/stylesheet.css`
+
+**Implementation notes:**
+
+1. In `enable()`: create `this._indicator = new PanelMenu.Button(0.0, 'OpenCode
+   Limits', false)`, add it with
+   `Main.panel.addToStatusArea(this.uuid, this._indicator)`.
+2. Panel content: `St.Icon({icon_name: 'utilities-system-monitor-symbolic',
+   style_class: 'system-status-icon'})` (provisional icon — M4 replaces it).
+3. Menu content: one `PopupMenu.PopupBaseMenuItem({reactive: false})` with a
+   static `St.Label('OpenCode Go limits (demo data)')`, then
+   `this._indicator.menu.addAction('Preferences', () => this.openPreferences())`.
+   No vertical `St.BoxLayout`; no `St.vertical`; `menu.close()` with no args.
+4. In `disable()`: `this._indicator.destroy()` (removes it from the panel and
+   destroys the menu), null the field. No async. No leftover sources
+   (there are none yet — keep it that way).
+5. Imports in `extension.js`: `St`, `Main`, `PanelMenu`, `PopupMenu` from
+   `resource:///org/gnome/shell/…` + `gi://GObject` as needed. Zero
+   `Gtk`/`Adw`.
+
+**Acceptance criteria:**
+
+- [ ] After enable, an icon is visible in the top panel (nested shell).
+- [ ] Left click opens the popup with the demo label and a "Preferences" row;
+      clicking "Preferences" opens the prefs window; `Esc`/outside click
+      closes the popup.
+- [ ] After disable, no panel icon remains (checked in the nested shell).
+- [ ] `GetExtensionErrors` is empty; journal shows no `JS ERROR`.
+
+**Verification (runnable):** in the nested shell (S3) after each JS edit:
+
+```bash
+./scripts/devkit.sh
+# inside nested shell:  gnome-extensions enable opencode-limits@malyshevio.github.io
+# click the panel icon → popup with 1 label row + "Preferences" opens/closes
+# "Preferences" opens the S2 prefs window; close both
+# then in nested shell: gnome-extensions disable opencode-limits@malyshevio.github.io → icon gone
+gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell \
+  --method org.gnome.Shell.Extensions.GetExtensionErrors \
+  "['opencode-limits@malyshevio.github.io']"   # expect: ([],)
+```
+
+---
+
+### S5 — Three placeholder bars (static demo values)
+
+**Target files:** `extension/extension.js`, `extension/stylesheet.css`
+
+**Implementation notes:**
+
+1. Replace the demo label row with **three bar rows**, one
+   `PopupMenu.PopupBaseMenuItem({reactive: false})` each (menu-stacked — this
+   is the vertical stacking, no vertical box). Row layout per bar:
+   `St.Label` (title) + track `St.Bin` (`style_class:
+   'opencode-limits-bar-track'`) whose child is fill `St.Bin`
+   (`style_class: 'opencode-limits-bar-fill'`).
+2. Static demo data (fixed constants, **no network, no timers**):
+   `5-hour: 70 % remaining`, `Weekly: 40 % remaining`, `Monthly: 95 %
+   remaining`. Track width `10em`; fill inline style
+   `width: ${(fraction * 10).toFixed(1)}em` → `7em`, `4em`, `9.5em`.
+   Title labels: `5-hour`, `Weekly`, `Monthly`; suffix label per row
+   `70% left` / `40% left` / `95% left`.
+3. Keep a reference array `this._indicator._barFills = [fill1, fill2, fill3]`
+   (tiny debug affordance used by the verification below and by M4 states).
+4. `stylesheet.css`: `.opencode-limits-bar-track` (fixed height ~0.6em,
+   border-radius, theme background color) and `.opencode-limits-bar-fill`
+   (accent color, border-radius). Use theme colors
+   (`-st-accent-color`-style or generic `@theme_*`/rgba) so light/dark both
+   look sane; no hardcoded pure-white/black.
+5. Rows remain non-reactive; the "Preferences" action stays.
+
+**Acceptance criteria:**
+
+- [ ] Popup shows exactly 3 labeled bar rows (`5-hour`, `Weekly`, `Monthly`)
+      plus the "Preferences" action.
+- [ ] Fill inline widths are exactly `7em`, `4em`, `9.5em`.
+- [ ] Bars are visible in both light and dark shell styles (switch
+      appearance in Settings; popup still shows 3 visible fills).
+- [ ] A pure-CSS change (e.g. track height) takes effect via `reload.sh`
+      alone, without any nested-shell restart (proves the CSS hot path).
+
+**Verification (runnable):** nested shell + Looking Glass (Alt+F2 → `lg`,
+`global.context.unsafe_mode = true`):
+
+```js
+// after opening the popup once:
+const ind = Main.panel.statusArea['opencode-limits@malyshevio.github.io'];
+ind._barFills.map(f => f.style)   // expect: [...'width: 7em'...,'width: 4em'...,'width: 9.5em'...]
+ind.menu._getMenuItems().length   // expect: 4 (3 bars + Preferences) — or 5 if a separator is used; document which
+```
+
+Manual: popup visibly contains three bars with distinctly different fill
+lengths (long, medium, nearly full). CSS check: edit `stylesheet.css` track
+height → `./scripts/reload.sh` → popup reflects it with no JS reload.
+
+---
+
+### S6 — Prefs: API key + polling interval (persisted)
+
+**Target files:** `extension/prefs.js`
+
+**Implementation notes:**
+
+1. `fillPreferencesWindow(window)`:
+   - `const settings = this.getSettings();`
+   - Group "API key": `Adw.PasswordEntryRow` (`title: 'API Key'`, placeholder
+     about pasting a key from the OpenCode Console — no key value ever logged).
+     Bind `settings.bind('api-key', row, 'text', Gio.SettingsBindFlags.DEFAULT)`.
+   - Group "Polling": `Adw.SpinRow` with
+     `Gtk.Adjustment({value: 300, lower: 60, upper: 3600, step_increment: 60})`,
+     `title: 'Polling interval (seconds)'`, subtitle noting the 1-minute floor
+     and that it takes effect in a later milestone. Bind
+     `settings.bind('polling-interval', row, 'value', …)`.
+   - No `St`/`Clutter` imports; `Gtk`/`Adw`/`Gio` only.
+2. Settings write-through is immediate (GSettings bind); no custom save button.
+
+**Acceptance criteria:**
+
+- [ ] Typing `dummy-test-key-m1` in the row sets
+      `api-key` to exactly `dummy-test-key-m1` (checked via gsettings CLI).
+- [ ] The entered key is masked in the UI (dots, not readable text, and copy is
+      blocked — inherent to `Adw.PasswordEntryRow`).
+- [ ] Closing and reopening the prefs window shows the same key and interval —
+      persistence across reopen, and across `reload.sh` too.
+- [ ] Changing the interval to `120` persists; values outside 60–3600 cannot
+      be entered (spin clamps).
+- [ ] `journalctl` for the gjs process shows **no** occurrence of
+      `dummy-test-key-m1` outside gsettings (i.e. the key never hit the log).
+
+**Verification (runnable):**
+
+```bash
+SCHEMA_DIR=~/.local/share/gnome-shell/extensions/opencode-limits@malyshevio.github.io/schemas
+gnome-extensions prefs opencode-limits@malyshevio.github.io
+# type dummy-test-key-m1 in API Key; set interval to 120; close window; reopen → both still shown
+gsettings --schemadir $SCHEMA_DIR get org.gnome.shell.extensions.opencode-limits api-key
+#   → 'dummy-test-key-m1'
+gsettings --schemadir $SCHEMA_DIR get org.gnome.shell.extensions.opencode-limits polling-interval
+#   → 120
+journalctl -o cat /usr/bin/gjs --since '-5 min' | grep -c 'dummy-test-key-m1' || echo NO-KEY-IN-LOGS
+```
+
+---
+
+### S7 — pack.sh + zip audit
+
+**Target files:** `scripts/pack.sh`
+
+**Implementation notes:**
+
+1. `pack.sh`:
+   `gnome-extensions pack --force --out-dir=dist extension/`, plus
+   `--extra-source=lib` **only if** `extension/lib/` exists (M2 readiness;
+   M1 has no `lib/`, so plain-pack acceptance holds — see Context).
+2. Then audit: `unzip -l dist/opencode-limits@malyshevio.github.io.shell-extension.zip`
+   and assert entries exist: `metadata.json`, `extension.js`, `prefs.js`,
+   `stylesheet.css`, `schemas/org.gnome.shell.extensions.opencode-limits.gschema.xml`,
+   `schemas/gschemas.compiled`. Fail loudly if any is missing (this is the
+   `--extra-source` bug detector).
+3. Print the zip path and a reminder of the install command.
+
+**Acceptance criteria:**
+
+- [ ] `gnome-extensions pack extension/` (literal, plain, from repo root)
+      exits 0 and produces `dist/opencode-limits@malyshevio.github.io.shell-extension.zip`.
+- [ ] The zip contains all six entries listed above and nothing unexpected
+      (no `docs/`, no `scripts/`, no editor droppings).
+- [ ] The zip installs and enables in a fresh nested shell:
+      `gnome-extensions install --force --print-uuid <zip>` then enable →
+      indicator appears, `GetExtensionErrors` empty. ("Working zip".)
+
+**Verification (runnable):**
+
+```bash
+cd /home/god/github.com/malyshevio/gnome-shell-opencode-indicator
+gnome-extensions pack extension/ && echo PLAIN-PACK-OK     # the ROADMAP criterion, verbatim
+./scripts/pack.sh                                          # audit must pass
+unzip -l dist/opencode-limits@malyshevio.github.io.shell-extension.zip
+./scripts/devkit.sh
+# inside nested shell (fresh process → fresh discovery):
+#   gnome-extensions install --force --print-uuid ~/…/dist/opencode-limits@malyshevio.github.io.shell-extension.zip
+#   gnome-extensions enable opencode-limits@malyshevio.github.io
+#   # icon + 3-bar popup present
+```
+
+---
+
+### S8 — M1 acceptance sweep + clean-disable check
+
+**Target files:** none (verification + `docs/sprints/sprint-001.md` checkboxes;
+the coder reports results, the planner records the verdict)
+
+**Implementation notes:**
+
+1. Walk the ROADMAP M1 acceptance bullets one by one and capture evidence
+   (command output or a short observation note) for each:
+   - installs and enables without errors (GNOME 51.1 Wayland),
+   - popup shows 3 bars,
+   - key saved in prefs persists,
+   - `gnome-extensions pack extension/` produces a working zip,
+   - reload path: CSS/prefs changes need no restart; JS changes need no
+     logout (nested shell).
+2. Clean-disable torture test: enable→disable **5×** in the nested shell;
+   then in Looking Glass (unsafe mode) confirm no leftovers:
+   ```js
+   Main.panel.statusArea['opencode-limits@malyshevio.github.io']  // expect: undefined after disable
+   ```
+   and `GetExtensionErrors` stays `([],)` after the toggles.
+3. Log-hygiene check: `journalctl --since '-30 min'` for `/usr/bin/gnome-shell`
+   and `/usr/bin/gjs` must contain **zero** occurrences of `dummy-test-key-m1`
+   and zero `JS ERROR` lines mentioning the extension.
+4. Reset the test value: `gsettings --schemadir … set … api-key ''` (leave the
+   user's real settings clean of test data).
+
+**Acceptance criteria:**
+
+- [ ] All five ROADMAP M1 acceptance bullets have recorded passing evidence.
+- [ ] 5× toggle leaves no indicator, no errors, no dangling sources/actors.
+- [ ] No key material and no `JS ERROR` in logs for the whole sprint window.
+- [ ] Test key removed from GSettings; sprint checkboxes all marked (or
+      blockers listed).
+
+**Verification (runnable):** the commands in steps 1–4 above; final summary
+pasted into "Coder feedback" for the planner's verdict.
+
+---
+
+## Dev loop (per task)
+
+| Task | Files touched | Reload path |
+|---|---|---|
+| S1 | schema XML | No shell at all: `glib-compile-schemas` + `GSETTINGS_SCHEMA_DIR` CLI checks. After `install-dev.sh` exists, re-run it to recompile in place. |
+| S2 | metadata, extension.js, prefs.js, stylesheet | **First discovery: one fresh shell process** — nested shell via `devkit.sh` (S3) or the raw `dbus-run-session gnome-shell --wayland`; real-session re-login only as last resort. prefs.js stub can be smoke-checked with `gnome-extensions prefs` directly. |
+| S3 | scripts only | Scripts run directly; `devkit.sh` *is* the nested-shell loop. Its own iteration needs no extension reload. |
+| S4 | extension.js | **Nested shell per JS edit** (close nested window, re-run `devkit.sh`). Never `reload.sh` for JS — ESM cache, change won't be picked up (gotcha 1). |
+| S5 | extension.js + stylesheet.css | JS part → nested shell. **CSS-only tweaks → `./scripts/reload.sh`** (disable→enable re-reads `stylesheet.css`) — this is also the S5 acceptance test. |
+| S6 | prefs.js | **Hot: just reopen the prefs window** (~2 s service restart re-imports prefs.js). GSettings value changes are live via dconf. No shell restart ever. |
+| S7 | scripts only | Run `pack.sh` directly; zip install check runs inside the nested shell (fresh process = fresh discovery). |
+| S8 | — | Mixed: nested shell for JS/disable checks, `reload.sh` for CSS evidence, real session never restarts. |
+
+Log watching throughout:
+`journalctl -f -o cat /usr/bin/gnome-shell | grep -E 'opencode|JS ERROR'`
+(plus `… /usr/bin/gjs` while doing S6).
+
+## Risks / open questions
+
+1. **`--devkit` does not exist on the dev machine (verified 2026-12-09)** —
+   `gnome-shell --devkit --version` → "Unknown option --devkit"; `--nested`
+   likewise rejected. Research `docs/research/gnome-shell.md` §6 and §9 claim
+   `--devkit` for GNOME 49+ (unverified flag syntax there). **This machine's
+   nested mode appears to be plain `dbus-run-session gnome-shell --wayland`
+   ("nested" is the default per `--display-server` help text).** S3 must
+   confirm this live; if no nested window appears at all, S3 falls back to
+   `gnome-shell-test-tool` / `--headless` smoke tests and the "no logout for
+   JS changes" acceptance becomes **blocked on research** (planner must
+   re-verify the dev-loop section and update the research doc — note:
+   research docs are planner-owned, the coder must not edit them; file it as
+   feedback).
+2. **First discovery of a fresh install** may require a shell startup even on
+   51 (unverified). Mitigation: nested shell (fresh process) or one-time
+   re-login. If the nested shell also fails to discover symlinked extensions,
+   S2/S3 are blocked on research.
+3. **`mutter-devkit` / `mutter-dev-bin` are not in Solus eopkg** (only
+   `mutter`, `mutter-common`, `magpie` installed) — no install step is
+   possible; the runtime probe in `devkit.sh` is the mitigation.
+4. `gnome-extensions pack` schema handling: believed to compile `schemas/`
+   into the zip (`gschemas.compiled`) — S7 asserts this; if the plain pack
+   ships without compiled schemas, the zip won't work on install and
+   `pack.sh` must gain an explicit `glib-compile-schemas` step (small scope
+   change → report back, don't improvise silently).
+5. **Styling without `vertical`**: row stacking relies on the menu's own
+   layout; if the three-bar row layout needs a horizontal box + fill width in
+   `em`, the `em`-based fill width depends on font size — acceptable for M1
+   demo bars (M4 can switch to fraction-based allocation if needed).
+6. Icon `utilities-system-monitor-symbolic` is **provisional** (M4 owns final
+   indicator visuals). Changing it later is cheap (one line + CSS).
+7. Schema key names (`api-key`, `polling-interval`) are the M2/M3 contract —
+   if S6 finds a reason to rename, stop and report (renames break stored
+   settings).
+8. EGO "must not be AI-generated" policy: keep every file minimal and
+   comment-free of prompt artifacts; each line must be justifiable in review
+   (M5 audit, but habits start now).
+9. `Adw.PasswordEntryRow` requires libadwaita ≥ 1.2 — present on the dev
+   machine (GNOME 51 stack), but if prefs crashes on older stacks later, the
+   fallback is `Adw.EntryRow` + visibility toggle (M4 compat pass may cover).
+
+## Coder feedback / blockers (coder fills during execution)
+
+- S1: done. Created
+  `extension/schemas/org.gnome.shell.extensions.opencode-limits.gschema.xml`
+  (id `org.gnome.shell.extensions.opencode-limits`, path
+  `/org/gnome/shell/extensions/opencode-limits/`, keys `api-key` (s, default
+  `''`) and `polling-interval` (i, default 300, range 60–3600), English
+  summary/description per key). Verification block run verbatim:
+  `glib-compile-schemas --strict` → exit 0 (`COMPILE-OK`), `gschemas.compiled`
+  present; `gsettings get` → `''` and `300`; `gsettings range` → `range i 60
+  3600`; set/get round-trip `120` → `120`. Afterwards the test value was
+  cleared with `gsettings reset` (reads `300` again; `dconf read` of the key is
+  empty — no test data remains). No blockers. Note: `extension/lib/` already
+  exists as an empty directory (pre-existing placeholder, per Context); left
+  untouched — S7's plain-pack check should confirm an empty `lib/` doesn't
+  affect the zip.
+- S2: done. Created `extension/metadata.json` (byte-exact copy of the Context
+  JSON — verified programmatically), `extension/extension.js` (default-export
+  `class extends Extension`; `enable()` logs one line via
+  `this.getLogger ? this.getLogger() : console`; `disable()` is a plain
+  synchronous method with the mandated comment and one log line),
+  `extension/prefs.js` (default-export `class extends ExtensionPreferences`;
+  `fillPreferencesWindow` adds one `Adw.PreferencesPage` + `Adw.PreferencesGroup`
+  "OpenCode Limits" with placeholder `Adw.ActionRow` "Settings arrive in S6";
+  imports `gi://Adw` + the prefs `ExtensionPreferences` only — no
+  St/Clutter/Shell/Meta), `extension/stylesheet.css` (two class stubs
+  `.opencode-limits-bar-track` / `.opencode-limits-bar-fill` with an S5 comment
+  each). No `lib/` files added (empty `lib/` untouched).
+  Verification: `python3 -m json.tool` → JSON-OK; metadata compared against the
+  Context JSON → METADATA-EXACT-OK; `glib-compile-schemas --strict` → exit 0;
+  plain `gnome-extensions pack --out-dir=/tmp/opencode/pack extension/` →
+  exit 0 (PLAIN-PACK-OK, repo kept clean). Runtime verification ran in a
+  **throwaway automated headless shell** (dbus-run-session +
+  `gnome-shell --headless --no-x11 --virtual-monitor 1920x1080 --wayland
+  --unsafe-mode`; the user's session was never touched): fresh process
+  discovered the symlinked extension (`DISCOVERY-OK`, state INITIALIZED);
+  `gnome-extensions enable` → exit 0; `GetExtensionErrors` → `([],)` after
+  enable **and** after disable; `disable` → exit 0; the shell log contains
+  exactly the 2 expected lines ("[OpenCode Limits] …: enabled"/"disabled" —
+  `getLogger()` works on 51.1) and **zero** `JS ERROR` anywhere. Prefs smoke:
+  `gnome-extensions prefs` built the window with no JS ERROR (only known
+  Gjs/libadwaita introspection warnings and a throwaway-session a11y
+  Gtk-CRITICAL, neither from our code); a screenshot of the headless virtual
+  monitor (`org.gnome.Shell.Screenshot`, /tmp/opencode/s2-prefs.png) shows the
+  prefs window with the "OpenCode Limits" group and the "Settings arrive in S6"
+  row → the visual criterion is verified. Real-session `journalctl` for
+  `/usr/bin/gnome-shell` and `/usr/bin/gjs` (last 10 min): no opencode/JS
+  ERROR lines. **One plan self-conflict to resolve (planner/sprint-planner):**
+  the mandated comment text `// must stay synchronous: async disable() throws
+  on Shell 51` literally contains `async disable`, so the plan's verbatim check
+  `grep -n 'async disable'` reports FAIL on that comment line. `disable()` is
+  genuinely synchronous (comment-aware grep finds no declaration; it runs
+  clean on Shell 51.1, where an async disable() throws). Either reword the
+  comment or change the check to ignore comments, e.g.
+  `grep -nE 'async[[:space:]]+disable' extension/extension.js | grep -vE
+  '^[0-9]+:[[:space:]]*//'`. The checkbox is marked done on the substance.
+  Notes: (a) verification scripts live in /tmp/opencode (s2-inner.sh,
+  s2-nested-test.sh), not in `scripts/` (S3 owns that dir); (b) AGENTS.md now
+  has a "Versioning & commits" policy but the workspace is **not a git repo**
+  — no commit was made; orchestrator decides when to `git init`. Manual checks
+  for the user (all optional — everything was verified headless): in the real
+  session after the next re-login, `gnome-extensions enable` +
+  `gnome-extensions prefs` should show the same "OpenCode Limits" /
+  "Settings arrive in S6" window. No blockers.
