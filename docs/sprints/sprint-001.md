@@ -426,12 +426,12 @@ gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell \
 
 **Acceptance criteria:**
 
-- [ ] Popup shows exactly 3 labeled bar rows (`5-hour`, `Weekly`, `Monthly`)
+- [x] Popup shows exactly 3 labeled bar rows (`5-hour`, `Weekly`, `Monthly`)
       plus the "Preferences" action.
-- [ ] Fill inline widths are exactly `7em`, `4em`, `9.5em`.
-- [ ] Bars are visible in both light and dark shell styles (switch
+- [x] Fill inline widths are exactly `7em`, `4em`, `9.5em`.
+- [x] Bars are visible in both light and dark shell styles (switch
       appearance in Settings; popup still shows 3 visible fills).
-- [ ] A pure-CSS change (e.g. track height) takes effect via `reload.sh`
+- [x] A pure-CSS change (e.g. track height) takes effect via `reload.sh`
       alone, without any nested-shell restart (proves the CSS hot path).
 
 **Verification (runnable):** nested shell + Looking Glass (Alt+F2 → `lg`,
@@ -844,3 +844,113 @@ Log watching throughout:
   (4) `gnome-extensions disable opencode-limits@malyshevio.github.io` → icon
   disappears. No blockers; scope unchanged (no S5 bars, no S6 prefs changes,
   no scripts touched).
+- S5: done. `extension/extension.js`: replaced the demo label row with three
+  menu-stacked bar rows (one `PopupMenu.PopupBaseMenuItem({reactive: false})`
+  each — no vertical box), per row `St.Label` title + track `St.Bin`
+  (`opencode-limits-bar-track`) wrapping fill `St.Bin`
+  (`opencode-limits-bar-fill`) with inline width style + suffix `St.Label`;
+  static demo constants (5-hour 0.70 / Weekly 0.40 / Monthly 0.95; no
+  network, no timers), titles `5-hour`/`Weekly`/`Monthly`, suffixes
+  `70% left`/`40% left`/`95% left`, debug handle
+  `this._indicator._barFills = [fill1, fill2, fill3]`, Preferences action
+  unchanged, `disable()` still synchronous, imports gain `gi://Clutter`
+  (for `Clutter.ActorAlign`; zero `Gtk`/`Adw`, zero `vertical`,
+  comment-aware grep: no `async disable` declaration).
+  `extension/stylesheet.css`: track (`width: 10em`, `height: 0.6em` — a
+  floor, see finding B, `border-radius: 0.3em`,
+  `rgba(128,128,128,0.25)`) and fill (`border-radius: 0.3em`, `#3584e4` —
+  GNOME accent blue). Fill inline style strings are exactly `width: 7em`,
+  `width: 4em`, `width: 9.5em` — note the plan's literal formula
+  `…toFixed(1)` produces `7.0em`/`4.0em`; the trailing `.0` is trimmed to
+  meet the acceptance strings verbatim (helper `fillWidthStyle`).
+  **Verification (headless fresh-process harness per S2–S4; scripts
+  /tmp/opencode/s5-{test,inner}.sh, shell log /tmp/opencode/s5-shell.log,
+  full output /tmp/opencode/s5-test-output.log; user session untouched).
+  Note: `org.gnome.desktop.interface color-scheme` is per-user dconf shared
+  with the real session — the harness captured the original value
+  (`prefer-dark`) and restored it on exit via trap; the user's desktop was
+  only briefly toggled as the S5 verification block requires.**
+  (1) `ind._barFills.map(f => f.style)` = `["width: 7em","width: 4em",
+  "width: 9.5em"]` (exact strings), `menu._getMenuItems().length` = **4**
+  (3 bar rows + Preferences action; no separator). The S4 ornament finding
+  does not change the item count: each row's children are
+  `[St_Icon (ornament), St_Label (title), St_Bin (track), St_Label
+  (suffix)]`, probe output per row:
+  `St_Icon|St_Label:5-hour|St_Bin|St_Label:70% left`,
+  `St_Icon|St_Label:Weekly|St_Bin|St_Label:40% left`,
+  `St_Icon|St_Label:Monthly|St_Bin|St_Label:95% left`; all rows
+  `reactive=false`; action label `Preferences`. Allocated geometry after
+  `menu.open()`: fillW = 84/48/114 px vs trackW = 120 px (10em @ 12px/em) =
+  exactly 0.7/0.4/0.95; `fill.x = 0` (left-anchored, see finding A);
+  fillH = trackH = 17 px.
+  (2) Light/dark: `color-scheme` switched `default` ↔ `prefer-dark` in the
+  throwaway session; theme-node colors track `128,128,128,64` / fill
+  `53,132,228,255` in both schemes (deliberate scheme-independent literals,
+  see finding C); screenshots /tmp/opencode/s5-light.png (light popup: 3
+  blue fills clearly visible, distinct lengths) and /tmp/opencode/s5-dark.png
+  (dark popup: same) confirm the criterion.
+  (3) CSS hot path: temp change track height `0.6em → 2em` in stylesheet.css
+  only (extension.js md5 identical before/after), then literally
+  `./scripts/reload.sh` inside the throwaway session → `OK: disabled` /
+  `OK: enabled` / `GetExtensionErrors: (@as [],)` / `OK: reload done` /
+  exit 0; theme-node track height 7.2 px → 24 px and allocated track height
+  17 → 24 px (visibly taller bars in /tmp/opencode/s5-css-hot.png) with fill
+  styles unchanged; reverted + reloaded → 7.2 px again (stylesheet md5
+  restored).
+  (4) `gnome-extensions pack extension/` from repo root → exit 0
+  (PLAIN-PACK-OK; zip moved to /tmp/opencode/pack/ to keep the tree clean —
+  note for S7: see finding D). `GetExtensionErrors` = `(@as [],)` after
+  enable, after both reloads, and after disable; throwaway journal has
+  exactly the 6 expected `[OpenCode Limits] … enabled/disabled` lines (3
+  enable/disable cycles) and **zero `JS ERROR`**.
+  **Findings (planner/M4 relevant):**
+  A. `ClutterBinLayout` (St.Bin's layout) centers a non-expanding child at
+  its natural size — without explicit alignment the 7em fill rendered
+  centered in the 10em track. Fixed with `x_expand: true,
+  x_align: Clutter.ActorAlign.START` on the fill (Clutter import in
+  extension.js is allowed; only Gtk/Adw are banned there).
+  B. `ClutterBoxLayout` (PopupBaseMenuItem rows are St.BoxLayout) stretches
+  children to full row height unconditionally (cross-axis): a 0.6em track
+  cannot render 0.6em inside a menu row — the effective bar height is the
+  row content height (~17 px ≈ label height). CSS `height: 0.6em` is
+  therefore a floor and the CSS-test knob; the fill stretches to the track
+  (`y_expand: true, y_align: FILL`) so fill height always matches track
+  height (progress-bar semantics). If M4 wants visually thinner bars, the
+  options are row padding or a non-row layout — planner's call.
+  C. Theme-color portability (verified on St 51.1, local typelib parser +
+  in-shell "CSS lab" probes in both schemes):
+  `alpha(@theme_*, …)` **fails stylesheet parse on GNOME 51** — the whole
+  extension aborts (`GNOME Shell-CRITICAL … Error parsing stylesheet …
+  errcode:15`) and never enables (the first harness run demonstrated
+  exactly this); `@theme_selected_bg_color` / `@theme_fg_color` are
+  **undefined on 51** (the compiled gnome-shell-{light,dark}.css contain no
+  `@define-color` at all) and resolve to transparent `0,0,0,0`; GNOME 51's
+  St instead offers `-st-accent-color` (resolves to the user's accent color —
+  orange `237,91,0` in this setup) and `st-transparentize()`/`st-mix()`/
+  `st-darken()` (probed working), but their parse behaviour on 45–46 is
+  unverified and a parse failure there would break the whole extension.
+  ⇒ The only safe single stylesheet covering 45–51 is rgba/hex literals
+  (the plan explicitly allows "generic `@theme_*`/rgba"): track
+  `rgba(128,128,128,0.25)`, fill `#3584e4` (accent blue, sane on light and
+  dark, never pure white/black). A version-gated `-st-accent-color` upgrade
+  (true theme accent) is documented for M4 — it cannot be gated inside one
+  CSS file; it needs a JS-selected stylesheet or JS-injected style.
+  D. Plain `gnome-extensions pack extension/` on this machine ships
+  `schemas/*.gschema.xml` but **not** `schemas/gschemas.compiled` even
+  though the checkout contains one (zip: metadata.json, extension.js,
+  prefs.js, stylesheet.css, schemas/ + XML only). Either
+  `gnome-extensions install` compiles schemas at install time (then S7's
+  audit expectation needs adjusting) or `pack.sh` needs an explicit
+  `glib-compile-schemas` step (Risk #4 branch). Flagged per "report back,
+  don't improvise" — S7 decides.
+  **Manual checks for the user** (interactive flow cannot be driven
+  headless; everything above is automated evidence + screenshots): in a
+  real session after re-login (or on a nested-capable build via
+  `./scripts/devkit.sh`): (1) left-click the panel icon → popup shows three
+  bars with visibly different fill lengths (long / medium / nearly full),
+  labels `5-hour`/`Weekly`/`Monthly` with `70% left`/`40% left`/`95% left`,
+  plus `Preferences`; (2) switch Appearance light/dark in Settings → popup
+  stays readable and all three fills stay visible; (3) `Esc` and outside
+  click close the popup; (4) `Preferences` still opens the S2 prefs window.
+  No blockers; scope unchanged (no S6 prefs, no scripts, no schema
+  changes).

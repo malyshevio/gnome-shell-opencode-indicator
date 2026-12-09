@@ -1,10 +1,23 @@
-/* OpenCode Limits — styles.
- * Class stubs for the popup bars implemented in S5. */
+/* OpenCode Limits — styles. */
 
-/* S5: fixed-height track behind a usage-bar fill. */
+/* Usage-bar track: fixed width behind a usage-bar fill. The height is a
+ * floor: menu rows stretch their children to the row height, so the bar is
+ * as tall as the row content. Mid-gray with alpha reads as a subtle track on
+ * both light and dark shell styles; rgba() literals are the only color form
+ * that parses on all of GNOME Shell 45–51 (see S5 feedback: alpha(@theme_*, …)
+ * breaks on 51). */
 .opencode-limits-bar-track {
+    width: 10em;
+    height: 0.6em;
+    border-radius: 0.3em;
+    background-color: rgba(128, 128, 128, 0.25);
 }
 
-/* S5: usage-bar fill; width is set inline from JS (fraction of the track). */
+/* Usage-bar fill; width is set inline from JS (fraction of the track).
+ * The fill stretches to the track's height (menu rows stretch their children
+ * to the row height anyway). GNOME accent blue: an accent color that stays
+ * visible on light and dark styles; never pure white or black. */
 .opencode-limits-bar-fill {
+    border-radius: 0.3em;
+    background-color: #3584e4;
 }
