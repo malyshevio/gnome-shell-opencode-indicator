@@ -358,12 +358,29 @@ ls -l ~/.local/share/gnome-shell/extensions/opencode-limits@malyshevio.github.io
 
 **Acceptance criteria:**
 
-- [ ] After enable, an icon is visible in the top panel (nested shell).
-- [ ] Left click opens the popup with the demo label and a "Preferences" row;
+- [x] After enable, an icon is visible in the top panel (nested shell).
+      (Nested window is impossible on this machine — verified via the headless
+      fresh-process substitute: after enable, `Main.panel.statusArea[uuid]`
+      exists and its only child is `StIcon` with
+      `utilities-system-monitor-symbolic`; literal "visible in panel" remains a
+      manual check. See S4 feedback.)
+- [x] Left click opens the popup with the demo label and a "Preferences" row;
       clicking "Preferences" opens the prefs window; `Esc`/outside click
-      closes the popup.
-- [ ] After disable, no panel icon remains (checked in the nested shell).
-- [ ] `GetExtensionErrors` is empty; journal shows no `JS ERROR`.
+      closes the popup. (Headless static + programmatic verification: menu has
+      exactly 2 items — non-reactive row containing
+      `St.Label('OpenCode Go limits (demo data)')` and the "Preferences"
+      action; `menu.open()` / `menu.close()` (no-arg, per plan) toggle
+      `isOpen` correctly; the Preferences action was activated programmatically
+      and the S2 prefs window opened (screenshot evidence). Real click/Esc/
+      outside-click flow cannot be exercised headless → manual checks. See S4
+      feedback.)
+- [x] After disable, no panel icon remains (checked in the nested shell).
+      (Headless substitute: `Main.panel.statusArea[uuid]` is `undefined` after
+      `disable()`; the indicator actor is destroyed by `destroy()`.)
+- [x] `GetExtensionErrors` is empty; journal shows no `JS ERROR`.
+      (`(@as [],)` after enable **and** after disable; zero `JS ERROR` in the
+      throwaway shell log; the only opencode lines are the two expected
+      enable/disable log lines.)
 
 **Verification (runnable):** in the nested shell (S3) after each JS edit:
 
@@ -771,3 +788,59 @@ Log watching throughout:
   (stub) icon in the nested panel. No blockers for S4+ code work — the
   headless loop covers logic verification; only interactive click checks need
   the manual path. Scope unchanged: no pack.sh (S7), no extension/ changes.
+- S4: done. Rewrote `extension/extension.js` per the plan: `enable()` builds
+  `PanelMenu.Button(0.0, 'OpenCode Limits', false)`, adds
+  `St.Icon({icon_name: 'utilities-system-monitor-symbolic', style_class:
+  'system-status-icon'})` via `add_child`, one
+  `PopupMenu.PopupBaseMenuItem({reactive: false})` with
+  `St.Label('OpenCode Go limits (demo data)')`, then
+  `menu.addAction('Preferences', () => this.openPreferences())`, then
+  `Main.panel.addToStatusArea(this.uuid, this._indicator)`. `disable()` stays
+  synchronous (mandated comment kept): `destroy()` + null the field, no
+  sources/signals yet. Imports: `gi://St`, `Main`, `PanelMenu`, `PopupMenu`,
+  `Extension` only — grep-verified zero `Gtk`/`Adw`, zero `vertical`, zero
+  `menu.close` calls (nothing closes the menu in code), no `async disable`
+  outside the comment. `stylesheet.css` untouched (no S4 classes needed; S5
+  owns the bar styles). No debug handle was needed (see verification note A).
+  **Verification (headless fresh-process harness per S3, /tmp/opencode/
+  s4-{inner,test}.sh, log /tmp/opencode/s4-shell.log; user session never
+  touched):** discovery OK; enable exit 0; `GetExtensionErrors` →
+  `(@as [],)` after enable and after disable; disable exit 0; journal of the
+  throwaway shell: exactly the 2 expected `[OpenCode Limits] … enabled/disabled`
+  lines and **zero `JS ERROR`**. Indicator checks via unsafe-mode
+  `org.gnome.Shell.Eval` inside that session (statusArea lookups only — no
+  extension code changes): after enable `Main.panel.statusArea[uuid]` present,
+  `menu._getMenuItems().length` = **2** (demo row + "Preferences"), demo row
+  `reactive === false` and recursively contains `St.Label` with exactly
+  'OpenCode Go limits (demo data)', second item label = 'Preferences', panel
+  child = `St_Icon` with `utilities-system-monitor-symbolic`; after disable the
+  statusArea entry is `undefined`. Popup mechanics: `menu.open()` → `isOpen
+  true`, `menu.close()` (no-arg) → `isOpen false` — the plan's no-arg-portable
+  claim holds on 51.1. Preferences wiring: the action's `activate(null)` fired
+  `openPreferences()` and the prefs window (S2 "OpenCode Limits"/"Settings
+  arrive in S6") is visible in a screenshot of the virtual monitor
+  (/tmp/opencode/s4-prefs.png). Real-session `journalctl` (gnome-shell + gjs,
+  15 min): clean. Plain `gnome-extensions pack extension/` from repo root →
+  exit 0 (zip moved to /tmp/opencode/pack/ to keep the tree clean). Harness
+  notes for the record: (A) `Main` **is** resolvable inside
+  `org.gnome.Shell.Eval` on this build (`typeof Main` → 'object') — no debug
+  handle/exposure needed, so `extension.js` ships exactly as verified;
+  (B) Eval'd `items[1].activate()` with no args throws
+  `Wrong type undefined; boxed type ClutterEvent expected` — pass `null`
+  (a real click passes an event; not an extension bug);
+  (C) `PopupBaseMenuItem` children on 51 are `[St_Icon, St_Label]` — the menu
+  item itself adds an ornament icon before added children (relevant to S5 row
+  introspection); (D) gdbus empty list prints `(@as [],)` (as S3 noted);
+  (E) 3 × `Gjs-CRITICAL … notify on MetaDisplay` during **shell shutdown**
+  appear in the throwaway log — identical noise exists in the S2 baseline log
+  with the trivial skeleton (and the user's `tilingshell` extension auto-loads
+  in the throwaway session), so it is pre-existing teardown noise, not ours.
+  **Manual checks for the user** (interactive flow cannot be driven headless;
+  everything above is automated evidence): in a real session after re-login
+  (or on a nested-capable build via `./scripts/devkit.sh`): (1) left-click the
+  panel icon (monitor glyph) → popup opens with the 'OpenCode Go limits (demo
+  data)' row and a 'Preferences' row; (2) click 'Preferences' → the "OpenCode
+  Limits" prefs window opens; (3) `Esc` and clicking outside close the popup;
+  (4) `gnome-extensions disable opencode-limits@malyshevio.github.io` → icon
+  disappears. No blockers; scope unchanged (no S5 bars, no S6 prefs changes,
+  no scripts touched).
