@@ -1,0 +1,8 @@
+{
+  "uuid": "opencode-limits@malyshevio.github.io",
+  "name": "OpenCode Limits",
+  "description": "Shows OpenCode Go usage limits (5-hour, weekly, monthly) in the panel.",
+  "shell-version": ["45", "46", "47", "48", "49", "50", "51"],
+  "url": "https://github.com/malyshevio/gnome-shell-opencode-indicator",
+  "settings-schema": "org.gnome.shell.extensions.opencode-limits"
+}

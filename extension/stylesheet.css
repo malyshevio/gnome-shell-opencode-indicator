@@ -1,0 +1,10 @@
+/* OpenCode Limits — styles.
+ * Class stubs for the popup bars implemented in S5. */
+
+/* S5: fixed-height track behind a usage-bar fill. */
+.opencode-limits-bar-track {
+}
+
+/* S5: usage-bar fill; width is set inline from JS (fraction of the track). */
+.opencode-limits-bar-fill {
+}
