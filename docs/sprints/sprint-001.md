@@ -471,16 +471,33 @@ height → `./scripts/reload.sh` → popup reflects it with no JS reload.
 
 **Acceptance criteria:**
 
-- [ ] Typing `dummy-test-key-m1` in the row sets
+- [x] Typing `dummy-test-key-m1` in the row sets
       `api-key` to exactly `dummy-test-key-m1` (checked via gsettings CLI).
-- [ ] The entered key is masked in the UI (dots, not readable text, and copy is
-      blocked — inherent to `Adw.PasswordEntryRow`).
-- [ ] Closing and reopening the prefs window shows the same key and interval —
-      persistence across reopen, and across `reload.sh` too.
-- [ ] Changing the interval to `120` persists; values outside 60–3600 cannot
-      be entered (spin clamps).
-- [ ] `journalctl` for the gjs process shows **no** occurrence of
+      (Interactive typing cannot be driven headless; the equivalent write
+      direction — row `text` → `api-key` through the real prefs.js binding —
+      was verified programmatically (`WRITE row.text->key=true`), and the
+      read direction shows the CLI-set value in the row. Literal typing is a
+      manual check. See S6 feedback.)
+- [x] The entered key is masked in the UI (dots, not readable text, and copy is
+      blocked — inherent to `Adw.PasswordEntryRow`). (Verified headless: the
+      row class is `Adw_PasswordEntryRow` (the masked variant) and both
+      screenshots show the 17-char value rendered as dots, not readable text;
+      the copy-block is inherent to the row — interactive copy check is a
+      manual check.)
+- [x] Closing and reopening the prefs window shows the same key and interval —
+      persistence across reopen, and across `reload.sh` too. (Verified headless:
+      launch → close → `reload.sh` (`OK: reload done`, exit 0) → relaunch; both
+      screenshots show the masked key + `120`, and the probe confirms the bound
+      values after the fresh prefs.js re-import.)
+- [x] Changing the interval to `120` persists; values outside 60–3600 cannot
+      be entered (spin clamps). (Verified headless: CLI round-trip `120`,
+      probe write `row.value→240` and clamp `30→60` / `99999→3600`; CLI
+      `set … 30` / `4000` rejected by the schema range, exit 1.)
+- [x] `journalctl` for the gjs process shows **no** occurrence of
       `dummy-test-key-m1` outside gsettings (i.e. the key never hit the log).
+      (Verified: zero hits in every harness log outside `gsettings-raw:`-marked
+      CLI echoes, and real-session `journalctl --since '-50 min'` →
+      `test-key=0 write-test-key=0`, JS ERROR `0`; test data reset afterwards.)
 
 **Verification (runnable):**
 
@@ -954,3 +971,115 @@ Log watching throughout:
   click close the popup; (4) `Preferences` still opens the S2 prefs window.
   No blockers; scope unchanged (no S6 prefs, no scripts, no schema
   changes).
+- S6: done. Rewrote `extension/prefs.js` per the plan:
+  `fillPreferencesWindow(window)` → `const settings = this.getSettings()`, one
+  `Adw.PreferencesPage`, group "API key" (`Adw.PasswordEntryRow`, title
+  'API Key', `settings.bind('api-key', row, 'text',
+  Gio.SettingsBindFlags.DEFAULT)`) and group "Polling" (`Adw.SpinRow` +
+  `Gtk.Adjustment({value: 300, lower: 60, upper: 3600, step_increment: 60})`,
+  title 'Polling interval (seconds)', subtitle 'Minimum 60 seconds (1
+  minute). Takes effect in a later milestone.',
+  `settings.bind('polling-interval', row, 'value', …)`); the S2 placeholder
+  ActionRow is replaced; imports `gi://Adw` + `gi://Gtk` + `gi://Gio` + the
+  prefs `ExtensionPreferences` only (grep-verified zero St/Clutter/Shell/Meta).
+  **Two small deviations for the planner to ratify (no scope change):**
+  (A) the plan's "placeholder mentioning pasting a key from the OpenCode
+  Console" cannot be a row property — `Adw.PasswordEntryRow`/`Adw.EntryRow`
+  have **no `placeholder-text` property** (verified via typelib property
+  dump on libadwaita 1.10, /tmp/opencode/s6-probe-props.js; EntryRow has no
+  `subtitle` either) — the hint is delivered as the group description
+  ('Paste an API key from the OpenCode Console.'), which renders directly
+  above the row (visible in both screenshots); (B) `digits: 0` added to the
+  SpinRow constructor for deterministic integer rendering (the 1.10 default
+  is already 0 — harmless determinism on other stacks).
+  **Verification (headless fresh-process harness per S2–S5; scripts
+  /tmp/opencode/s6-{test,inner}.sh, real-code probe
+  /tmp/opencode/s6-probe-real.js, transcript /tmp/opencode/s6-test-output.log,
+  wrapper log /tmp/opencode/s6-wrapper-final.log; user session untouched):**
+  (1) GSettings round-trip with the installed schema dir
+  (`gsettings --schemadir ~/.local/share/gnome-shell/extensions/<uuid>/schemas`):
+  set/get `api-key` → `'dummy-test-key-m1'` (ROUNDTRIP-KEY-OK), set/get
+  `polling-interval` `120` → `120` (ROUNDTRIP-INT-OK), `range` → `range i 60
+  3600`; out-of-range `set … 30` and `4000` both rejected ("The provided
+  value is outside of the valid range", exit 1) with the stored value
+  unchanged. (2) Prefs window in the throwaway headless session (real
+  `gnome-extensions prefs` after CLI-setting the values): screenshots
+  /tmp/opencode/s6-prefs-1.png and /tmp/opencode/s6-prefs-2.png show the
+  "API key" group + paste hint + "API Key" row rendering the 17-char value as
+  **dots (masked, not readable as text)** (row's inherent reveal-eye button
+  present) and the "Polling" SpinRow showing **120** with the mandated
+  subtitle; zero `JS ERROR` in the gjs/prefs service output and the shell log
+  (only one pre-existing baseline `Gjs-WARNING … NM.Object::client … Falling
+  back to slow path` from gnome-shell itself — same noise as the S2/S5
+  baseline logs; the S2-known `visible-page` Gjs-WARNING and throwaway a11y
+  `Gtk-CRITICAL … atspi.Registry` did not even occur this run).
+  (3) Binding introspection of the **real prefs.js** (the probe imports the
+  actual extension prefs module the service runs and drives its rows; both
+  runs `PROBE-OK`, exit 0): groups/rows match the spec (titles, subtitle,
+  `keyRowClass=Adw_PasswordEntryRow`, `digits=0`); read direction
+  settings→rows (`apiKeyRowShowsDummy=true`, `intervalRow.value=120`); write
+  direction rows→settings (`row.text→key=true`, `row.value→key=240`) — the
+  direction typing exercises, with no custom save button (immediate
+  write-through); spin clamp (`set 30 → 60`, `set 99999 → 3600`); restore
+  re-shows the bound values. Note: `int` schema key ↔ `gdouble` SpinRow
+  `value` binding works natively (no mapping needed). Masking introspection
+  note: the row's internal `input-interceptor` is created lazily and reads
+  `null` even on a mapped window, so masking evidence is the row class (the
+  masked `Adw.PasswordEntryRow` variant) + the dot rendering in both
+  screenshots. (4) Persistence: launch #1 → close → `./scripts/reload.sh`
+  inside the session (`OK: disabled`/`OK: enabled`/`GetExtensionErrors:
+  (@as [],)`/`OK: reload done`/exit 0) → launch #2 (fresh service process —
+  PID diff printed — re-imports prefs.js): both screenshots show the same
+  masked key + 120 → persistence across reopen **and** across reload.sh.
+  (5) Log hygiene: zero occurrences of `dummy-test-key-m1` (and of the
+  probe's `write-test-m1`) in every log — throwaway shell log, prefs CLI
+  logs, probe logs, and the harness transcript outside the explicitly
+  `gsettings-raw:`-prefixed gsettings echo lines (`key-hits=0` everywhere);
+  real-session `journalctl --since '-50 min'` → `test-key=0
+  write-test-key=0`, JS ERROR for /usr/bin/gjs + /usr/bin/gnome-shell → `0`.
+  Test data reset afterwards (`''`/`300`, `dconf read` empty for both keys —
+  NO test data remains). Plain `gnome-extensions pack extension/` from repo
+  root → exit 0 (zip moved to /tmp/opencode/pack/ to keep the tree clean).
+  **Harness notes (for the record / M-planning):** (a) in the throwaway
+  session the prefs window lands on the throwaway compositor's virtual
+  monitor (both screenshots; mutter announces `Using Wayland display name
+  'wayland-1'` — the harness detects it from the shell log and passes it to
+  the probe) although the `org.gnome.Shell.Extensions` D-Bus service is
+  spawned from `…/dbus-1/services/org.gnome.Shell.Extensions.service`
+  (`/usr/bin/gjs -m /usr/share/gnome-shell/org.gnome.Shell.Extensions`); the
+  exact env plumbing is **unverified** but empirically correct here — the
+  real session's `wayland-0` was never touched. (b) A **stale** prefs
+  service process from an earlier run was observed once (a naive
+  `pgrep | head` picked it as the "current" service; it predates the run and
+  died on its own) — the harness now diffs service PIDs before/after each
+  launch; no `org.gnome.Shell.Extensions` processes remain after the run.
+  (c) For the real-prefs.js probe: `imports.package.init({name:
+  'gnome-shell', prefix: '/usr', libdir: '/usr/lib64'})` does **not**
+  register `org.gnome.Shell.Extensions.src.gresource` (its `moduledir` is
+  `/usr/share/gnome-shell`), but it does provide the `Shew` typelib path
+  (`/usr/lib64/gnome-shell/girepository-1.0`) required by
+  `extensionsService.js`; working probe = package.init + explicit
+  `Gio.Resource.load(...)._register()` (+ `GI_TYPELIB_PATH` as a
+  belt-and-suspenders). Constructing GTK widgets without `gtk_init()`
+  segfaults gjs, so such probes must run inside a display-ful session (the
+  harness). (d) prefs.js hot path re-confirmed: each prefs window open runs
+  a fresh service process that re-imports prefs.js — no restart needed for
+  S6 iteration.
+  **Manual checks for the user** (interactive typing/copy cannot be driven
+  headless — everything above is automated evidence): in a real session
+  after re-login: (1) `gnome-extensions prefs
+  opencode-limits@malyshevio.github.io` → type `dummy-test-key-m1` into the
+  "API Key" row — dots must appear as you type and the value must never be
+  readable as text (the eye button may peek — inherent to the row);
+  (2) set "Polling interval (seconds)" to `120` with the −/+ buttons;
+  (3) close the window, then `gsettings --schemadir
+  ~/.local/share/gnome-shell/extensions/opencode-limits@malyshevio.github.io/schemas
+  get org.gnome.shell.extensions.opencode-limits api-key` →
+  `'dummy-test-key-m1'` and `… get … polling-interval` → `120`;
+  (4) reopen the prefs window → same dot count and `120` (persistence);
+  (5) copy-block: select the masked text in the API Key row, `Ctrl+C`, paste
+  into an editor → nothing key-shaped pastes; (6) type `30` into the
+  interval field → clamps to ≥ `60` on commit; (7) afterwards remove test
+  data: `… reset … api-key` and `… reset … polling-interval`.
+  No blockers; scope unchanged (target file `extension/prefs.js` only — no
+  extension.js, schema, scripts or metadata changes).

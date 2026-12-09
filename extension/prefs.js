@@ -1,21 +1,44 @@
 import Adw from 'gi://Adw';
+import Gtk from 'gi://Gtk';
+import Gio from 'gi://Gio';
 
 import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
 export default class OpenCodeLimitsPreferences extends ExtensionPreferences {
     fillPreferencesWindow(window) {
+        const settings = this.getSettings();
+
         const page = new Adw.PreferencesPage();
 
-        const group = new Adw.PreferencesGroup({
-            title: 'OpenCode Limits',
+        const keyGroup = new Adw.PreferencesGroup({
+            title: 'API key',
+            description: 'Paste an API key from the OpenCode Console.',
         });
-
-        const placeholder = new Adw.ActionRow({
-            title: 'Settings arrive in S6',
+        const keyRow = new Adw.PasswordEntryRow({
+            title: 'API Key',
         });
-        group.add(placeholder);
+        settings.bind('api-key', keyRow, 'text', Gio.SettingsBindFlags.DEFAULT);
+        keyGroup.add(keyRow);
 
-        page.add(group);
+        const pollingGroup = new Adw.PreferencesGroup({
+            title: 'Polling',
+        });
+        const intervalRow = new Adw.SpinRow({
+            adjustment: new Gtk.Adjustment({
+                value: 300,
+                lower: 60,
+                upper: 3600,
+                step_increment: 60,
+            }),
+            digits: 0,
+            title: 'Polling interval (seconds)',
+            subtitle: 'Minimum 60 seconds (1 minute). Takes effect in a later milestone.',
+        });
+        settings.bind('polling-interval', intervalRow, 'value', Gio.SettingsBindFlags.DEFAULT);
+        pollingGroup.add(intervalRow);
+
+        page.add(keyGroup);
+        page.add(pollingGroup);
         window.add(page);
     }
 }
