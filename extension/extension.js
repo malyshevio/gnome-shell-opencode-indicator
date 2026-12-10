@@ -11,6 +11,7 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 import {UsageClient} from './lib/client.js';
 import {resolveKey} from './lib/keys.js';
+import {DEVICE_TOKEN_URL, REVOCATION_URL, TokenManager} from './lib/oauth.js';
 import {
     fillWidthStyle,
     formatCountdown,
@@ -35,6 +36,18 @@ const STATUS_LABELS = {
     'network-error': 'Network error',
     'http-error': 'Service error',
     'bad-payload': 'Unexpected server response',
+};
+
+// The signed-in session has its own auth-expired row: the remedy is a new
+// sign-in, not a new pasted key (sprint-003 design decision 3). Every other
+// OAuth-source error keeps its sprint-002 strings verbatim, so only this pair
+// is overridden — and it stays here rather than in usage.statusHint, which
+// stays a pure kind-based module (sprint-003 risk 14's preferred option).
+const OAUTH_STATUS_LABELS = {
+    'auth-expired': 'Sign-in expired or invalid',
+};
+const OAUTH_STATUS_HINTS = {
+    'auth-expired': 'Sign in again in Preferences',
 };
 
 // Popup-open refreshes are throttled to at most one per minute: opening the
@@ -70,12 +83,92 @@ function autoDetectEnabled(settings) {
     }
 }
 
+// The stored OAuth access token, as '' when the session is empty. A stale
+// installed schema (no oauth keys yet) reads as "signed out" instead of
+// throwing on every refresh.
+function readStoredAccessToken(settings) {
+    if (!settings)
+        return '';
+    try {
+        return settings.get_string('oauth-access-token');
+    } catch {
+        return '';
+    }
+}
+
+// GSettings-backed store for the shell-side TokenManager. Reads/writes only the
+// three typed oauth keys (never a JSON blob) and keeps the schema's write order
+// rule: the access token is the commit marker — written last on sign-in and
+// cleared last on sign-out — so no reader ever sees a half-updated session and
+// the changed:: signal fires exactly once per transition. A read of a missing
+// key (stale schema) is treated as an empty session; writes surface their error
+// to the manager. S9 owns the shared makeGsettingsTokenStore in lib/oauth.js —
+// this inline copy is the plan's "never block on S9" fallback and should
+// collapse into it then.
+function makeSettingsTokenStore(settings) {
+    const readString = key => {
+        try {
+            return settings.get_string(key);
+        } catch {
+            return '';
+        }
+    };
+    const readExpiresAt = () => {
+        try {
+            const value = Number(settings.get_int64('oauth-expires-at'));
+            return Number.isFinite(value) ? value : 0;
+        } catch {
+            return 0;
+        }
+    };
+
+    return {
+        getTokens() {
+            return {
+                accessToken: readString('oauth-access-token'),
+                refreshToken: readString('oauth-refresh-token'),
+                expiresAt: readExpiresAt(),
+            };
+        },
+        setTokens({accessToken, refreshToken, expiresAt}) {
+            settings.set_int64('oauth-expires-at', Math.round(expiresAt ?? 0));
+            settings.set_string('oauth-refresh-token', refreshToken ?? '');
+            settings.set_string('oauth-access-token', accessToken ?? '');
+        },
+        clearTokens() {
+            // Access token last, mirroring the sign-in order: it is the single
+            // change trigger, so the shell re-reads only after the session is
+            // fully wiped — a reader can never see the old access token next to
+            // an already-cleared refresh token (which would make the manager
+            // spend that token on a refresh the server may still honour).
+            settings.set_string('oauth-refresh-token', '');
+            settings.set_int64('oauth-expires-at', 0);
+            settings.set_string('oauth-access-token', '');
+        },
+    };
+}
+
 export default class OpenCodeLimitsExtension extends Extension {
     enable() {
         const log = this.getLogger ? this.getLogger() : console;
 
         this._settings = this.getSettings();
         this._client = new UsageClient();
+        // The OAuth session store/manager read and refresh the device-flow
+        // session; the resolver consumes it as source 'oauth'. Test-only
+        // endpoint seams live on the manager's fields (no production hook).
+        this._tokenStore = makeSettingsTokenStore(this._settings);
+        this._tokenManager = new TokenManager({
+            ...this._tokenStore,
+            postJson: (url, body, opts) => this._client.postJson(url, body, opts),
+            nowSec: () => Math.floor(Date.now() / 1000),
+            deviceTokenEndpoint: DEVICE_TOKEN_URL,
+            revocationEndpoint: REVOCATION_URL,
+        });
+        // Access-token value this lifetime last resolved: the manager's own
+        // writes (rotated token, invalid_grant wipe) must not re-trigger a
+        // resolution (see _onOauthTokenChanged).
+        this._oauthTokenSnapshot = readStoredAccessToken(this._settings);
         this._cancellable = new Gio.Cancellable();
         this._rows = [];
         this._lastModel = null;
@@ -90,6 +183,7 @@ export default class OpenCodeLimitsExtension extends Extension {
         this._settingsChangedId = null;
         this._apiKeyChangedId = null;
         this._autoDetectChangedId = null;
+        this._oauthTokenChangedId = null;
         this._menuOpenId = null;
         this._inFlight = false;
 
@@ -149,6 +243,11 @@ export default class OpenCodeLimitsExtension extends Extension {
             'changed::api-key', () => this._refresh().catch(() => {}));
         this._autoDetectChangedId = this._settings.connect(
             'changed::key-auto-detect', () => this._refresh().catch(() => {}));
+        // Sign-in/sign-out from prefs writes the session keys; the access token
+        // is the commit marker and therefore the one trigger. Same guarded
+        // refresh as the other settings handlers.
+        this._oauthTokenChangedId = this._settings.connect(
+            'changed::oauth-access-token', () => this._onOauthTokenChanged());
 
         // Opening the popup refreshes, throttled to one request per minute.
         this._menuOpenId = this._indicator.menu.connect(
@@ -178,11 +277,14 @@ export default class OpenCodeLimitsExtension extends Extension {
                 this._settings.disconnect(this._apiKeyChangedId);
             if (this._autoDetectChangedId !== null)
                 this._settings.disconnect(this._autoDetectChangedId);
+            if (this._oauthTokenChangedId !== null)
+                this._settings.disconnect(this._oauthTokenChangedId);
             this._settings = null;
         }
         this._settingsChangedId = null;
         this._apiKeyChangedId = null;
         this._autoDetectChangedId = null;
+        this._oauthTokenChangedId = null;
 
         // The menu handler would die with the menu, but disconnect explicitly
         // while the emitter is alive (EGO: every connect has a disconnect).
@@ -194,6 +296,13 @@ export default class OpenCodeLimitsExtension extends Extension {
             this._cancellable.cancel();
             this._cancellable = null;
         }
+        // The TokenManager holds no sources of its own (the device flow's
+        // timers live in the prefs process), so teardown is a reference drop:
+        // destroy() below aborts a refresh that is still on the wire, and the
+        // liveness token in _refresh() drops its continuation.
+        this._tokenManager = null;
+        this._tokenStore = null;
+        this._oauthTokenSnapshot = '';
         if (this._client) {
             this._client.destroy();
             this._client = null;
@@ -259,14 +368,22 @@ export default class OpenCodeLimitsExtension extends Extension {
         const ind = this._indicator;
         const client = this._client;
         const cancellable = this._cancellable;
+        const tokenManager = this._tokenManager;
         if (!ind || !client || !this._settings || this._inFlight)
             return;
         this._inFlight = true;
         const settings = this._settings;
 
         try {
-            const {key, source} = await resolveKey({
+            // Step 2 of the resolver chain: the signed-in session, refreshed
+            // before use by the manager's single-flight logic. A null manager
+            // (disabled mid-flight) reads as "no session" and lets the chain
+            // continue; the liveness check below drops the render either way.
+            const {key, source, errorKind} = await resolveKey({
                 getSettingsValue: () => settings.get_string('api-key'),
+                getOauthCredential: () => tokenManager
+                    ? tokenManager.getValidAccessToken()
+                    : null,
                 getAutoDetect: () => autoDetectEnabled(settings),
                 dataDir: GLib.get_user_data_dir(),
                 stateDir: GLib.get_user_state_dir(),
@@ -276,6 +393,17 @@ export default class OpenCodeLimitsExtension extends Extension {
             });
             if (this._indicator !== ind)
                 return;
+
+            // A session error must be rendered before the generic `key ===
+            // null` branch: an existing session never falls through to the
+            // auto-detected sources (it would switch identity silently), so
+            // its failure is its own popup row, not "No API key configured".
+            if (errorKind !== undefined) {
+                this._renderError(
+                    errorKind === 'network-error' ? 'network-error' : 'auth-expired',
+                    source);
+                return;
+            }
 
             if (key === null) {
                 this._renderError('none', source);
@@ -295,9 +423,29 @@ export default class OpenCodeLimitsExtension extends Extension {
         } finally {
             // A late continuation from a previous enable() lifetime must not
             // clear the current lifetime's flag.
-            if (this._indicator === ind)
+            if (this._indicator === ind) {
                 this._inFlight = false;
+                // Remember what this resolution ended with, so the changed::
+                // signal for the manager's own writes is recognised as a no-op.
+                this._oauthTokenSnapshot = readStoredAccessToken(settings);
+            }
         }
+    }
+
+    // changed::oauth-access-token → one guarded refresh, with one extra rule on
+    // top of the settings-change policy: the manager persists a rotated token
+    // and wipes an invalid session itself, and both writes signal this handler
+    // after the fetch that produced them. Re-resolving a value this lifetime
+    // already resolved could only repeat that outcome — and right after a wipe
+    // it would replace the sign-in-expired row with the generic "no key" row.
+    // A genuine external write (prefs sign-in/sign-out) differs from the
+    // snapshot and refreshes once.
+    _onOauthTokenChanged() {
+        if (this._inFlight || !this._settings)
+            return;
+        if (readStoredAccessToken(this._settings) === this._oauthTokenSnapshot)
+            return;
+        this._refresh().catch(() => {});
     }
 
     // Render a parsed usage model: remaining fraction per bar (percent is
@@ -350,8 +498,15 @@ export default class OpenCodeLimitsExtension extends Extension {
         }
 
         const row = this._ensureStatusRow();
-        const hint = statusHint(kind, source, httpStatus, hasCachedData);
-        this._statusPrimary.set_text(STATUS_LABELS[kind] ?? 'Service error');
+        // The signed-in session's auth-expired row is its own exact string pair
+        // (sprint-003 decision 3); every other state keeps the sprint-002
+        // labels and hints verbatim.
+        const isOauthRow = source === 'oauth';
+        const label = (isOauthRow ? OAUTH_STATUS_LABELS[kind] : undefined) ??
+            STATUS_LABELS[kind] ?? 'Service error';
+        const hint = (isOauthRow ? OAUTH_STATUS_HINTS[kind] : undefined) ??
+            statusHint(kind, source, httpStatus, hasCachedData);
+        this._statusPrimary.set_text(label);
         this._statusHint.set_text(hint);
         this._statusHint.visible = hint !== '';
         row.visible = true;

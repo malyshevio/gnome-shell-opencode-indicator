@@ -880,24 +880,24 @@ the symlinked checkout) — no shell restart.
 
 **Acceptance criteria:**
 
-- [ ] Harness, fixture token endpoint + fixture `/usage` (both loopback,
+- [x] Harness, fixture token endpoint + fixture `/usage` (both loopback,
       dummy tokens): with `oauth-refresh-token` set and `oauth-expires-at`
       in the past, enable → exactly **1** token-POST **then** 1 usage-GET
       (fixture logs `TREQ=1 UREQ=1`), popup `_state.kind === 'ok'`,
       `_state.source === 'oauth'`, bars rendered from the fixture usage.
-- [ ] Same setup with a non-expired token → **0** token-POSTs
+- [x] Same setup with a non-expired token → **0** token-POSTs
       (`TREQ=0 UREQ=1`).
-- [ ] Fixture token endpoint answers `invalid_grant` → popup shows the
+- [x] Fixture token endpoint answers `invalid_grant` → popup shows the
       exact `Sign-in expired or invalid` / `Sign in again in Preferences`
       strings (Eval'd status-row labels, string comparison), the three oauth
       keys are wiped (`gsettings` reads `''`/`''`/`0`), `_state.kind
       === 'auth-expired'`.
-- [ ] Single-flight end-to-end: two `_refresh()` calls while the fixture
+- [x] Single-flight end-to-end: two `_refresh()` calls while the fixture
       token POST is paused → one `TREQ`, one `UREQ`.
-- [ ] `changed::oauth-access-token` wired: Eval-write a token via gsettings
+- [x] `changed::oauth-access-token` wired: Eval-write a token via gsettings
       → `_fetchCount` +1 (guarded); signal disconnected after disable
       (inventory grep pairs every `connect`/`disconnect`, incl. the new one).
-- [ ] Clean teardown: 5× enable→disable with tokens present → after every
+- [x] Clean teardown: 5× enable→disable with tokens present → after every
       disable `GetExtensionErrors` `(@as [],)`, `find_source_by_id` shows
       the timer gone (S8-of-002 technique), zero `JS ERROR`, comment-aware
       `async disable` grep prints nothing.
@@ -1935,3 +1935,160 @@ stub seams; the loopback/`opencode.ai` URLs never appear in a request path here.
 - Nothing connects `changed::oauth-*` yet (S6) and `extension.js` does not pass
   `getOauthCredential` yet, so step 2 is inert in the shipped shell until S6 —
   no behavioural change can regress M2 today.
+
+### S6 — Shell wiring: refresh-before-fetch, oauth signal, sign-in-expired row (2026-12-10)
+
+**Status: done.** `extension/extension.js` is the only changed file (`lib/`
+untouched — `usage.js` stayed pure per risk 14's preferred option, and the
+inline GSettings store is used because S9's `makeGsettingsTokenStore` does not
+exist yet). `stylesheet.css` needed no change: the new state reuses the
+existing status-row classes. Harness: `/tmp/opencode/m3-s6/`,
+**3 consecutive green runs** (`harness-run1/2/3.log`; run 3 is the clean
+evidence copy). 171 assertions, 0 failures, torture delta 0.
+
+**What the shell now does**
+
+1. `enable()` builds `this._tokenManager = new TokenManager({...store,
+   postJson: client.postJson, nowSec, deviceTokenEndpoint: DEVICE_TOKEN_URL,
+   revocationEndpoint: REVOCATION_URL})` — client id stays the module constant,
+   no settings read. The store is `makeSettingsTokenStore(settings)` **inline
+   in `extension.js`** (S9 note 5 says S9 owns the shared version in
+   `lib/oauth.js`; it is not there yet — S6 must not block on S9). It reads the
+   three typed keys (missing keys read as an empty session) and writes with the
+   commit-marker order: `oauth-expires-at`, `oauth-refresh-token`,
+   `oauth-access-token` **last**.
+2. `_refresh()` injects `getOauthCredential: () => tokenManager ?
+   tokenManager.getValidAccessToken() : null` and — per the S5 integration
+   note — tests `errorKind` **before** the `key === null` branch:
+   `_renderError(errorKind === 'network-error' ? 'network-error' :
+   'auth-expired', source)`. Refresh-before-fetch is thus the manager's
+   (single-flight, rotation-aware) and the popup never silently falls through
+   to auto-detect after a session failure.
+3. New row strings live in `extension.js` beside `STATUS_LABELS`
+   (`OAUTH_STATUS_LABELS` / `OAUTH_STATUS_HINTS`, keyed by kind and applied only
+   when `source === 'oauth'`): `auth-expired` → `Sign-in expired or invalid` /
+   `Sign in again in Preferences`. Every other OAuth-source error keeps the
+   sprint-002 strings verbatim; `usage.statusHint` is untouched. The pair also
+   covers a `/usage` 401 with a session (risk 4's row) — same kind/source key.
+4. `changed::oauth-access-token` → `_onOauthTokenChanged()`: same guarded
+   refresh as `changed::api-key` (bypasses the 60 s throttle, respects
+   `_inFlight`) **plus** a self-write filter. This is the one addition beyond
+   the plan's wording and it is needed: the manager persists a rotated token
+   and wipes an invalid session *itself*, and those writes emit the signal
+   after the fetch that produced them (the invalid_grant path has no later
+   fetch to absorb it), so the plan's "the signal arrives while the fetch is in
+   flight and is dropped" only holds for the success path. The handler therefore
+   also drops a signal whose stored access-token value equals the value the
+   last resolution ended with (`_oauthTokenSnapshot`, captured in `_refresh`'s
+   `finally`, length-only exposed to the harness). Without it one harness run
+   proved the popup flip `auth-expired` → `none` right after the wipe.
+   Consequence worth recording: an **external sign-out while the popup already
+   shows the sign-in-expired row is a no-op** (both states say "sign in
+   again"); sign-out from any other state re-resolves normally (verified).
+5. `disable()` stays synchronous: the new handler is disconnected (inventory:
+   5 connects / 5 disconnects — 4 settings + menu), `_tokenManager`,
+   `_tokenStore` and `_oauthTokenSnapshot` are dropped, `client.destroy()`
+   aborts a refresh on the wire, and `_refresh`'s liveness token drops any late
+   continuation (the store keeps its own Settings reference, so a refresh that
+   was already in flight may still persist its rotated tokens — deliberate:
+   dropping them would lose a rotated refresh token).
+6. Test seams are unchanged production code: `stateObj._tokenManager.
+   _deviceTokenEndpoint` / `._revocationEndpoint` and `stateObj._client.
+   _baseUrl` (S5-of-002 precedent).
+
+**Verification (repo root, 2026-12-10; `harness-run3.log`)**
+
+```text
+$ node --check extension/extension.js                 → EXT-SYNTAX-OK
+$ glib-compile-schemas --strict extension/schemas/    → SCHEMA-OK
+$ comment-aware async-disable grep                     → SYNC-DISABLE-OK
+$ signal inventory: connects=5 disconnects=5           (timeout_add_seconds /
+                                                         source_remove paired)
+$ logging inventory: logging-statements=2              (only the uuid
+                                                         enabled/disabled lines;
+                                                         NO-CREDENTIAL-LOGGING-OK)
+$ gjs -m tests/{usage,keys,oauth,oauth-manager,signin}-test.js → ALL PASS each
+$ ./scripts/pack.sh                                   → "OK: zip audit passed";
+                                                        zip has all five lib/*.js
+                                                        + extension.js,
+                                                        nothing from tests/
+```
+
+Harness phases (inside one throwaway `dbus-run-session` headless shell, **3
+runs, identical**):
+
+| Phase | Assertion set | Result |
+|---|---|---|
+| 0/A | enable with no session + auto-detect off → `none`/`none`, both labels, timer + oauth handler armed, **TREQ=0 UREQ=0** | 10 PASS |
+| B | seams point at `127.0.0.1:<fixture>` | 2 PASS |
+| C (crit. 1) | expired session → **TREQ delta 1 → UREQ delta 1**, `ok`/`oauth`, fixture bars (`90/80/70% left`, `9/8/7em`), rotated access **and** refresh token persisted, expires-at advanced | 10 PASS |
+| D (crit. 2) | non-expired token → **TREQ delta 0, UREQ delta 1**, `ok`/`oauth` | 5 PASS |
+| E (crit. 3) | `invalid_grant` → `auth-expired`/`oauth`, primary `Sign-in expired or invalid`, hint `Sign in again in Preferences` (exact compare), row+hint visible, TREQ delta 1 / UREQ delta 0, three keys `''`/`''`/`0`, and **2 s later still `auth-expired`** (self-write filter) | 12 PASS |
+| F | new session → bars again (TREQ 1/UREQ 1); external sign-out (refresh→expires→access) → `none`/`none` + sprint-002 labels, **0 token POSTs, 0 usage GETs** | 10 PASS |
+| G (crit. 5) | `changed::oauth-access-token` write → fetchCount **exactly +1** after a 2 s settle, UREQ +1, TREQ +0 | 5 PASS |
+| H (crit. 4) | paused token POST + two `_refresh()` + two concurrent `getValidAccessToken()` → **TREQ 1, UREQ 1**, mid-flight TREQ already 1, both callers `ok` with one shared rotated token | 6 PASS |
+| I (crit. 6) | 5× enable→disable with tokens present: per iteration indicator present, `ok`/`oauth`, timer armed; after disable indicator gone, timerId + all 5 handler ids null, client/cancellable/settings/indicator/tokenManager/tokenStore null, snapshot length 0, actor sweep `[]`, `find_source_by_id` → **GONE**, `GetExtensionErrors` `(@as [],)` | 105 PASS |
+| J | shell log: **0 `JS ERROR`**, 0 dummy-token literals; fixture totals TREQ=4 UREQ=10 RREQ=0; **0 `opencode.ai` strings in shell.log** | — |
+
+Leak scan: `LEAKCOUNT patterns=4 hits=0` (real auth.json/account.json/service
+patterns built in memory, counts only) over shell, fixture, all evidence
+JSON/raw/txt; dummy-literal greps in `shell.log`, `fixture.log` and the journal
+since run start → 0/0/0.
+
+**dconf hazard rule (S8-of-002) — which mechanism was used.** The harness runs
+under a **separate dconf profile** (`DCONF_PROFILE=$OUT/dconf-profile` →
+`user-db:m3s6`, db `~/.config/dconf/m3s6`, removed after the run), so the
+throwaway session's `gnome-extensions enable/disable` and all oauth-key writes
+never reach the user's real dconf. The wrapper additionally snapshots the real
+`/org/gnome/shell/enabled-extensions` plus the six extension keys and restores
+any drift on exit: **real enabled-extensions UNCHANGED**, `oauth-*` all empty,
+`api-key ''`, `key-auto-detect true`, `polling-interval 300`. The real
+session's extension was therefore never poked (no reactive one-shot fetches).
+Trade-off recorded: the isolated profile means the throwaway session reads the
+real **schema defaults** for `org.gnome.shell`, which is all this harness needs.
+
+**Zero live traffic.** Every request went to the loopback fixture: each
+lifetime starts with a wiped session (the first refresh resolves `none` before
+any network), and the fixture URLs are injected immediately after each enable
+before any token is written. TREQ=4 / UREQ=10 / RREQ=0 all hit
+`127.0.0.1:<fixture port>`; `grep -c 'opencode\.ai' shell.log` → 0.
+
+**Notes / decisions for planning (none blocking)**
+
+1. **S9 must unify the store (and match the write order).** `lib/oauth.js` has
+   no `makeGsettingsTokenStore` yet, so `extension.js` ships the inline
+   `makeSettingsTokenStore`. When S9 adds the shared one it should be
+   behaviourally identical: `getTokens()` reads the three keys (missing key =
+   empty), `setTokens` writes expiry → refresh → access **last**, and
+   `clearTokens` clears refresh → expiry → access **last** (the access token is
+   the single `changed::` trigger in both directions; clearing it first would
+   let a reader see the old access token beside an already-empty refresh token
+   and re-spend that refresh token). S6 can then drop the inline copy.
+2. **Self-write filter (point 4 above)** is the one behavioural addition beyond
+   the plan text, with the failing case recorded. If the sprint planner prefers
+   a different rule (e.g. reacting to external sign-out even in the expired
+   state), it is a two-line change in `_onOauthTokenChanged`, but then the
+   `invalid_grant` acceptance needs a different guard.
+3. **`usage.js` untouched** (risk 14): the OAuth strings live in `extension.js`
+   next to the other row labels, so the pure module keeps one string table.
+4. **The real session still runs the pre-S6 JS (ESM cache).** `./scripts/
+   reload.sh` cannot pick up `extension.js` and this build has no
+   nested/devkit shell (research §6), so **S7 needs one re-login before its
+   manual steps** (or `gnome-extensions` re-enable in a fresh shell process).
+   This is not a new hazard, just the ordering constraint for S7/S8.
+5. `_oauthTokenSnapshot` is cleared on disable and only ever compared, never
+   logged/printed; the harness mirrors its **length** only (`oauthSnapshotLen`).
+6. Harness mirrors added to the (out-of-repo) `eval-state.js`:
+   `oauthTokenChangedId`, `tokenManagerNull`, `tokenStoreNull`,
+   `oauthSnapshotLen`, `clientBase`, `tokenEndpoint`.
+
+**Manual checks left for the human (S7/S8, real session after one re-login)**
+
+- Sign in via prefs (S9 UI) → popup bars appear with `source === 'oauth'`.
+- Force `oauth-expires-at` into the past → next refresh keeps the bars (no user
+  action).
+- Sign out in prefs → popup returns to `No API key configured`
+  (`key-auto-detect` on) or `none`.
+- Kill the session server-side (or corrupt the refresh token) → popup shows
+  `Sign-in expired or invalid` / `Sign in again in Preferences`.
+
