@@ -572,13 +572,13 @@ screenshot via `org.gnome.Shell.Screenshot(b, b, s)`).
 
 **Acceptance criteria:**
 
-- [ ] `extension.js` contains no `makeSettingsTokenStore` definition and
+- [x] `extension.js` contains no `makeSettingsTokenStore` definition and
       imports `makeGsettingsTokenStore` (grep); `lib/oauth.js` byte-identical
       to before (md5).
-- [ ] Harness phases C/D/E pass as in sprint-003 (the same assertion sets),
+- [x] Harness phases C/D/E pass as in sprint-003 (the same assertion sets),
       incl. the write-order proof (`oauth-access-token` lands last) and the
       2 s later still-`auth-expired` check.
-- [ ] All `gjs -m` suites still `ALL PASS`; signal inventory unchanged.
+- [x] All `gjs -m` suites still `ALL PASS`; signal inventory unchanged.
 
 **Verification (runnable):** harness `/tmp/opencode/m4-s7/` (A9 wrapper;
 separate profile `user-db:m4s7` in the corrected
@@ -1701,3 +1701,159 @@ setting and confirm the bars stay visible in both appearances.
 
 
 
+### S7 — Token-store unification (A8) — one-line import swap + S6-phases re-run (2026-12-10)
+
+**Status: done.** One file touched: `extension/extension.js` (the inline store
+deleted, the shared factory imported and used). `extension/lib/oauth.js` is
+**byte-identical** to before the task (md5 `ee8d699cb378a26692c16b2b7e585644`,
+checked inside the harness run against a baseline recorded before the edit),
+and no schema / prefs / tests / CSS change was needed. Zero live
+`opencode.ai` traffic: every request in the run went to the loopback fixture
+(TREQ=6 / UREQ=12 / RREQ=0, `grep -c 'opencode\.ai' shell.log` = 0).
+
+**Diff summary (extension/extension.js only)**
+
+1. Import: `{DEVICE_TOKEN_URL, REVOCATION_URL, TokenManager}` →
+   `{DEVICE_TOKEN_URL, REVOCATION_URL, TokenManager, makeGsettingsTokenStore}`
+   from `./lib/oauth.js` (multi-line form).
+2. Deleted the 51-line inline `makeSettingsTokenStore` (function + its comment
+   block).
+3. `enable()`: `this._tokenStore = makeSettingsTokenStore(this._settings)` →
+   `makeGsettingsTokenStore(this._settings)`; the surrounding comment now names
+   A8 and points at `lib/oauth.js` as the single implementation (the commit
+   order documentation lives with the factory). The `...this._tokenStore`
+   spread into `TokenManager`, the `_tokenStore` teardown drop and the
+   self-write filter are untouched. Net −42 lines; nothing else in the file
+   differs.
+
+**Behaviour identity.** The two implementations were compared line by line
+before the swap: same reads (`get_string`/`get_int64`, missing key ⇒ `''`/`0`),
+same `setTokens` order (expiry → refresh → access **last**), same
+`clearTokens` order (refresh → expiry → access **last**). The only textual
+difference is `setTokens({…} = {})` in the shared copy (a default empty
+destructure), which cannot trigger here because both call sites pass an object.
+
+**Verification (headless fresh-process harness `/tmp/opencode/m4-s7/`, final run
+`run-final3.log`; inner `s7-output.log`, **206 PASS / 0 FAIL**,
+`HARNESS-FAILS=0`; A9 wrapper — isolated `DCONF_PROFILE=user-db:m4s7` set
+**outside** `dbus-run-session` (the corrected sprint-003 S9 form), real
+`enabled-extensions` + the six extension keys snapshotted and restored):
+
+1. Static (run.sh §0/§0b): `node --check extension/extension.js` OK;
+   `glib-compile-schemas --strict` OK; comment-aware async-disable grep empty
+   (`SYNC-DISABLE-OK`); signal inventory `connects=7 disconnects=7` (unchanged
+   from S4–S6); logging inventory still only the two uuid lifecycle lines;
+   `grep 'makeSettingsTokenStore' extension/extension.js` → no match
+   (`UNIFIED-OK`); `makeGsettingsTokenStore` present at the import (line 18) and
+   the call site (line 150); `lib/oauth.js` md5 → `OAUTH-MD5-UNCHANGED`.
+2. `gjs -m` regression: `usage`, `keys`, `oauth`, `oauth-manager`, `signin`,
+   `prefs-account` → `ALL PASS` (6/6, including `prefs-account-test.js`'s
+   `store-set-order` / `store-clear-order` / `store-set-defaults` /
+   `flow-happy-persist-order` / `signout-wipe-order` assertions, which run
+   against the same shared factory).
+3. **Phase C** (expired session → refresh first): state `ok`/`oauth`, fixture
+   bars `10% used/20% used/30% used` at `1em/2em/3em` (consumption is the
+   sprint-004 default — the payload strings are the only adaptation, see note
+   2), **TREQ delta 1 then UREQ delta 1**, grant `refresh_token`, rotated
+   access **and** refresh token persisted, `expires-at` advanced. **10 PASS.**
+4. **Phase D** (non-expired session): `ok`/`oauth`, **TREQ delta 0, UREQ
+   delta 1**, fetchCount +1. **5 PASS.**
+5. **Phase E** (`invalid_grant`): state `auth-expired`/`oauth`, primary
+   `Sign-in expired or invalid`, hint `Sign in again in Preferences` (exact
+   compare), both rows visible, TREQ delta 1 / UREQ delta 0, three keys
+   `''`/`''`/`int64 0`, and **2 s later still `auth-expired`** (the self-write
+   filter survives the swap). **12 PASS.**
+6. **Phase W — new, the write-order proof** (the S7 acceptance item; method
+   record below): persist `int64:oauth-expires-at → string:oauth-refresh-token
+   → string:oauth-access-token` (**access last**), wipe
+   `string:oauth-refresh-token → int64:oauth-expires-at →
+   string:oauth-access-token` (**access last**), rotated tokens landed,
+   TREQ 1/UREQ 1 for the persist, TREQ 1/UREQ 0 for the wipe, keys empty after
+   the wipe. **13 PASS.**
+7. **Phase H — single-flight** (re-run unchanged): two `_refresh()` plus two
+   concurrent `getValidAccessToken()` against a paused token POST → **TREQ 1,
+   UREQ 1**, TREQ already 1 mid-flight, both manager callers `ok` with one
+   shared rotated token. Phases F (recover after a new session / external
+   sign-out = 0 POSTs, 0 GETs) and G (`changed::oauth-access-token` → fetch
+   +1 exactly) also re-ran green.
+8. **Teardown ×5** (popup closed, tokens present, poll timer armed): every
+   post-disable snapshot has `indicatorPresent=false`, `timerId` **and all
+   seven handler ids null** (`settings`, `api-key`, `auto-detect`,
+   `oauth-token`, `show-consumption`, `menu-open`, `hover`), `tooltipTimeoutId`
+   null, tooltip destroyed, `client`/`cancellable`/`settings`/`indicator`/
+   `tokenManager`/`tokenStore` null, `oauthSnapshotLen=0`, actor sweep `[]`;
+   `find_source_by_id(timer)` → **GONE**; `GetExtensionErrors` →
+   `(@as [],)` each iteration. `TORTURE-FAIL-DELTA=0`, **`JS ERROR` count 0**,
+   the only extension log lines are the 6 enable/6 disable lifecycle pairs.
+9. Hygiene: `LEAKCOUNT patterns=4 hits=0` (redaction-safe scan over shell log,
+   fixture log and every evidence file); dummy literals 0 in `shell.log`, 0 in
+   `fixture.log`, 0 in the journal since run start; real
+   `enabled-extensions` **UNCHANGED**; real extension keys still
+   `''`/`''`/`int64 0`, `api-key ''`, `key-auto-detect true`,
+   `polling-interval 300`; `./scripts/pack.sh` → `OK: zip audit passed`
+   (all five `lib/*.js` + `extension.js`, nothing from `tests/`).
+
+**The write-order proof — method, and one harness hazard found**
+
+- **Authoritative (Gio.Settings-level, live shell):** the exact
+  `Gio.Settings` object the store closes over (`stateObj._settings`) had its
+  `set_int64` / `set_string` wrapped with a recording shim inside the running
+  shell (Eval, unsafe mode), then the rotation and the wipe were each triggered
+  through the product's own `_refresh()`; the recorded call sequence is the
+  assertion (`int64:oauth-expires-at string:oauth-refresh-token
+  string:oauth-access-token`, and the wipe mirror). This is the same contract
+  `prefs-account-test.js` asserts against a mock, proven here through the real
+  GSettings API in the shell process.
+- **Supplementary (dconf):** `dconf watch <extension path>` recorded the
+  daemon's committed keys for both transitions (key names only; values never
+  enter evidence). Only **set equality** is asserted.
+- **Hazard found (worth a research/A9 note — flagged, not fixed here):**
+  `dconf watch` **does not preserve write order**. A three-key batch arrives
+  reordered (`expires-at, access, refresh` for the persist and
+  `refresh, access, expires-at` for the wipe) because dconf batches fast
+  writes and emits the notifications in the daemon's own order. The db order is
+  the writer's, but the watcher cannot see it. So "dconf trace" — named as an
+  option in the S7 acceptance text and in A9-adjacent thinking — is **not a
+  valid ordering instrument**; the GSettings-API shim (or the mock suite) is.
+  A first harness attempt that asserted dconf order failed on exactly this and
+  was replaced by the shim. Recorded here so no later task repeats it.
+
+**Notes for the following tasks / planner**
+
+1. **A8 closed as planned:** "one-line import swap plus the S6 re-run, done
+   with a flag" — exactly what shipped; the S6 harness (phases 0–J) was re-run
+   in full rather than only C/D/E, so the whole sprint-003 flow is re-proven on
+   the unified store.
+2. **Payload strings adapted, assertions not weakened.** Sprint-004 S2 made
+   consumption the default, so the S6 fixture (percent 10/20/30) now renders
+   `10% used/20% used/30% used` at `1em/2em/3em` instead of sprint-003's
+   `90% left/80% left/70% left`. The harness asserts the current product
+   output and additionally asserts `show-consumption` default `true` in the
+   baseline. Every state/traffic/token assertion is the sprint-003 set
+   unchanged.
+3. **`_tokenStore` survives as a field** (`makeGsettingsTokenStore(...)` stored
+   on the extension and spread into the manager), so the teardown-torture
+   mirror `tokenStoreNull` and the existing harness inventory stay valid.
+4. **No real-session action taken or needed for this task.** The change lives
+   in `extension.js`, so the running session still has the pre-S7 JS (ESM
+   cache) — the sprint's mandatory S11 re-login covers it; no re-login was
+   spent here. The harness's five enable/disable cycles prove the new file
+   loads and tears down in a fresh shell process.
+5. **`CHANGELOG.md`** still has no M4 entries (S2–S7 are user-visible;
+   S7 is purely internal — no user-visible change) — planner/S12 item, and
+   `CHANGELOG.md` is not in the coder's write set.
+6. Harness evidence (`/tmp/opencode/m4-s7/`): `run-final3.log` (outer,
+   206 PASS / 0 FAIL), `s7-output.log` (inner), `s7-results.txt`,
+   `s7-wiring.txt` (inline-store grep + md5), `s7-inventory.txt`,
+   `s7-logging.txt`, `s7-write-order-persist.{raw,json}`,
+   `s7-write-order-wipe.{raw,json}`, `dconf-watch-{persist,wipe}-keys.txt`,
+   `s7-leakcheck.log`, `pack.log`, `reg-*.out`, `s7-w0-start.json`,
+   `s6-tort-{1..5}-{en,dis}.json`, `s6-errors-{1..5}.txt`,
+   `real-enabled-{before,after}.txt`, `fixture.log`, `shell.log`. Scripts stay
+   in `/tmp` (never in `scripts/`). (`s6-*` names are kept from the copied
+   sprint-003 harness; the run directory is `m4-s7`.)
+
+**Blockers:** none. One plan-doc correction requested (not applied — planning
+owns it): the "dconf trace" option in the S7 acceptance text / A9 narrative is
+not a valid write-order instrument (dconf reorders notification batches);
+either point future wording at the GSettings-API shim or drop the option.

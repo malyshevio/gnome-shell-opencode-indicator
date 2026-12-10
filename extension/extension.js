@@ -11,7 +11,12 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 import {UsageClient} from './lib/client.js';
 import {resolveKey} from './lib/keys.js';
-import {DEVICE_TOKEN_URL, REVOCATION_URL, TokenManager} from './lib/oauth.js';
+import {
+    DEVICE_TOKEN_URL,
+    REVOCATION_URL,
+    TokenManager,
+    makeGsettingsTokenStore,
+} from './lib/oauth.js';
 import {
     barDisplay,
     consumptionLevel,
@@ -129,58 +134,6 @@ function readStoredAccessToken(settings) {
     }
 }
 
-// GSettings-backed store for the shell-side TokenManager. Reads/writes only the
-// three typed oauth keys (never a JSON blob) and keeps the schema's write order
-// rule: the access token is the commit marker — written last on sign-in and
-// cleared last on sign-out — so no reader ever sees a half-updated session and
-// the changed:: signal fires exactly once per transition. A read of a missing
-// key (stale schema) is treated as an empty session; writes surface their error
-// to the manager. S9 owns the shared makeGsettingsTokenStore in lib/oauth.js —
-// this inline copy is the plan's "never block on S9" fallback and should
-// collapse into it then.
-function makeSettingsTokenStore(settings) {
-    const readString = key => {
-        try {
-            return settings.get_string(key);
-        } catch {
-            return '';
-        }
-    };
-    const readExpiresAt = () => {
-        try {
-            const value = Number(settings.get_int64('oauth-expires-at'));
-            return Number.isFinite(value) ? value : 0;
-        } catch {
-            return 0;
-        }
-    };
-
-    return {
-        getTokens() {
-            return {
-                accessToken: readString('oauth-access-token'),
-                refreshToken: readString('oauth-refresh-token'),
-                expiresAt: readExpiresAt(),
-            };
-        },
-        setTokens({accessToken, refreshToken, expiresAt}) {
-            settings.set_int64('oauth-expires-at', Math.round(expiresAt ?? 0));
-            settings.set_string('oauth-refresh-token', refreshToken ?? '');
-            settings.set_string('oauth-access-token', accessToken ?? '');
-        },
-        clearTokens() {
-            // Access token last, mirroring the sign-in order: it is the single
-            // change trigger, so the shell re-reads only after the session is
-            // fully wiped — a reader can never see the old access token next to
-            // an already-cleared refresh token (which would make the manager
-            // spend that token on a refresh the server may still honour).
-            settings.set_string('oauth-refresh-token', '');
-            settings.set_int64('oauth-expires-at', 0);
-            settings.set_string('oauth-access-token', '');
-        },
-    };
-}
-
 export default class OpenCodeLimitsExtension extends Extension {
     enable() {
         const log = this.getLogger ? this.getLogger() : console;
@@ -188,9 +141,13 @@ export default class OpenCodeLimitsExtension extends Extension {
         this._settings = this.getSettings();
         this._client = new UsageClient();
         // The OAuth session store/manager read and refresh the device-flow
-        // session; the resolver consumes it as source 'oauth'. Test-only
-        // endpoint seams live on the manager's fields (no production hook).
-        this._tokenStore = makeSettingsTokenStore(this._settings);
+        // session; the resolver consumes it as source 'oauth'. The store is the
+        // shared lib/oauth.js factory (architecture A8, sprint-004 S7): one
+        // implementation for the shell and the prefs process, with the commit
+        // order — access token written last, cleared last — documented there.
+        // Test-only endpoint seams live on the manager's fields (no production
+        // hook).
+        this._tokenStore = makeGsettingsTokenStore(this._settings);
         this._tokenManager = new TokenManager({
             ...this._tokenStore,
             postJson: (url, body, opts) => this._client.postJson(url, body, opts),
