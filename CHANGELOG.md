@@ -17,6 +17,48 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 (nothing yet)
 
+## [0.3.0] - 2026-12-10
+
+Third milestone (M3 — "Sign in with OpenCode"): one-click OAuth sign-in
+without any manual API key, using the same device flow as the OpenCode CLI.
+
+### Added
+
+- `lib/oauth.js` — pure device-flow core (request builders, poll state
+  machine with `authorization_pending`/`slow_down`/deadline handling,
+  token response classification) and `TokenManager` (refresh-before-use
+  with 60 s skew, single-flight, rotation-aware refresh tokens, failure
+  mapping, revoke-and-wipe).
+- `lib/signin.js` — `SignInFlow`: device-code request, verification URI +
+  approval-code hand-off to the user, polling with backoff and deadline,
+  full cancel/teardown; account-UI state model for prefs.
+- Prefs "OpenCode account" group: state row (waiting / signed-in /
+  failed / timed out), **Sign in with OpenCode…** and **Sign out**
+  buttons; tokens persisted in GSettings with commit-last write order.
+- Resolver chain gained the `oauth` source (below the manual key, above
+  auto-detect) with `Sign-in expired or invalid` popup states.
+- GSettings keys `oauth-access-token`, `oauth-refresh-token`,
+  `oauth-expires-at`; sign-out wipes them unconditionally (best-effort
+  revocation call first).
+
+### Changed
+
+- Research docs rewritten around the **proven** sign-in mechanism: the
+  standard authorization_code + PKCE + loopback flow is rejected by the
+  Console consent screen; the working mechanism is the CLI's device flow
+  (`/console/auth/device/code` + `/console/auth/device/token`, public
+  client `opencode-cli`). Live-verified: refresh-token rotation, 30-day
+  token TTL, session tokens accepted on `/usage`.
+- `docs/planning/architecture.md` created with the decision records
+  (A1–A9) of the first three milestones.
+
+### Known limitations
+
+- The token store exists in two places (`extension.js` inline copy and
+  `lib/oauth.js` `makeGsettingsTokenStore`) — unify in M4.
+- Waiting-row UX is verified at the model level only; the revocation
+  call's server-side effect is unobservable (wipe is unconditional).
+
 ## [0.2.0] - 2026-12-10
 
 Second milestone (M2 — data): the extension now shows live OpenCode Go
