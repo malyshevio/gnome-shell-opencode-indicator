@@ -21,3 +21,13 @@
     border-radius: 0.3em;
     background-color: #3584e4;
 }
+
+/* Status modifier on the fill; hex/rgba literals only (see S5 finding C:
+ * alpha(@theme_*, …) fails to parse on GNOME 51). */
+.opencode-limits-status-ok {
+    background-color: #3584e4;
+}
+
+.opencode-limits-status-limited {
+    background-color: #c01c28;
+}

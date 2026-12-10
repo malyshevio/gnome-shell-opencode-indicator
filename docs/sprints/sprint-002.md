@@ -607,19 +607,19 @@ requests total in this task).
 
 **Acceptance criteria:**
 
-- [ ] In the headless harness with `api-key` empty (auto-detect on), after
+- [x] In the headless harness with `api-key` empty (auto-detect on), after
       enable + one refresh the Eval'd handles show `._state.kind === 'ok'`,
       `._fetchCount === 1`, and the three fills' inline widths are exactly
       `fillWidthStyle(remaining/100)` for the percents of `._lastModel`
       (compare strings, e.g. `width: 6.4em`), suffix labels read
       `N% left` with `N === 100 - percent`, and each countdown label is
       `resets in …` matching `formatCountdown` for that `resetsAt`.
-- [ ] Live cross-check within the same harness run: a reference
+- [x] Live cross-check within the same harness run: a reference
       `fetchUsage` (in-memory key) seconds apart returns percents that match
       `._lastModel` exactly (on mismatch, re-fetch once and compare again —
       rolling-window drift is the only tolerated cause; record both values
       if it still mismatches and report as blocker).
-- [ ] `GetExtensionErrors` `(@as [],)`, zero `JS ERROR` in the throwaway
+- [x] `GetExtensionErrors` `(@as [],)`, zero `JS ERROR` in the throwaway
       shell log, and the redaction-safe key-leak count = 0.
 
 **Verification (runnable):** headless fresh-process harness (Context dev
@@ -1171,7 +1171,103 @@ Log watching throughout (real session, read-only):
   ''`, `getAutoDetect: () => true`) with real dirs and a GLib-backed
   `readFile`; the chain stops at `auth.json` so the local-service fetch seam
   stays unexercised live (covered by S2 fixtures + S4 wiring).
-- S4: _pending_
+- S4: done. `extension/extension.js` now fetches and renders live usage;
+  `extension/stylesheet.css` gained the two status-color classes. **Wiring:**
+  `enable()` creates one `UsageClient` (Soup session + 30 s timeout inside),
+  one shared `Gio.Cancellable`, `this.getSettings()`; the M1 indicator/rows are
+  kept (3 × `PopupBaseMenuItem({reactive:false})` with ornament, title, track,
+  fill, suffix — each row now carries a fourth child, the countdown
+  `St.Label`). `async _refresh()` = `resolveKey` (settings getter → real
+  `GLib.get_user_data_dir()`/`get_user_state_dir()`, GLib-backed `readFile`,
+  `client.fetchJson` seam, shared cancellable) → `client.fetchUsage` →
+  `_renderUsage(model, source)` on `ok`, else `_renderError(kind, source)`;
+  the indicator captured at entry is the liveness token (`this._indicator !==
+  ind` after every `await`, `cancelled` renders nothing). `_renderUsage` per
+  window (`rolling`→`5-hour`, `weekly`→`Weekly`, `monthly`→`Monthly`): fill
+  inline `fillWidthStyle(remainingPercent(percent) / 100)` (shared helper, M1
+  strings), suffix `${remaining}% left`, countdown `resets in
+  ${formatCountdown(resetsAt, Date.now())}`, fill class
+  `opencode-limits-bar-fill` + `opencode-limits-status-{ok,limited}` via
+  `set_style_class_name`. `_renderError` is the S4-minimal **keep-or-zero**
+  seam: with `_lastModel` set the bars stay, otherwise fills become
+  `fillWidthStyle(0)` (`width: 0em`), suffix/countdown `–`. `enable()` starts
+  `_refresh().catch(() => _renderError('network-error','none'))` (no unhandled
+  rejection). `disable()` stays synchronous: cancel cancellable, destroy
+  client, null settings/rows/state, destroy indicator. `lib/` untouched;
+  imports are relative ESM (`./lib/{usage,keys,client}.js`).
+  **Verification (throwaway headless fresh-process harness, run 2 green;
+  scripts + logs `/tmp/opencode/s4/`, user session never touched):**
+  (1) Live end-to-end with `api-key` empty (auto-detect on; Eval payload
+  `s4-eval.raw/json`): `_state = {kind:"ok", source:"auth-json"}`,
+  `_fetchCount = 1`, `_lastFetchAt` set, model percents 0/50/75 (statuses
+  ok/ok/ok), fills exactly `["width: 10em","width: 5em","width: 2.5em"]`,
+  suffixes `["100% left","50% left","25% left"]`, countdowns
+  `["resets in 4h 47m","resets in 3d 14h","resets in 2d 23h"]`, classes
+  `opencode-limits-bar-fill opencode-limits-status-ok` ×3, rows
+  `St_Icon|St_Label:5-hour|St_Bin|St_Label:100% left|St_Label:resets in 4h 47m`
+  (same shape for Weekly/Monthly — M1 layout kept, countdown appended),
+  `itemCount = 4`, action `Preferences`.
+  (2) Static/oracle (`oracle.js`, shared `usage.js` helpers, plain `gjs -m`):
+  `ORACLE-ALL-PASS`, 20 `PASS` lines — per bar fill width `===`
+  `fillWidthStyle(remaining/100)`, suffix `===` `${remaining}% left`, status
+  class, countdown `===` `resets in `+`formatCountdown(resetsAt, now − {0,1,2}
+  min)` (staleness window), row shape; plus state/source/fetch-count/item-count
+  and the action label. `gjs -m tests/usage-test.js` and
+  `gjs -m tests/keys-test.js` regressions still `ALL PASS`.
+  (3) Live cross-check in the same run (`reference.js`, in-memory `auth.json`
+  key, percents only): popup 0/50/75 vs live 0/50/75 → `REF-MATCH` (no
+  retry needed; both statuses ok).
+  (4) `GetExtensionErrors` `(@as [],)` while enabled and after disable;
+  `statusArea[uuid]` `undefined` after disable; throwaway shell log
+  `JS ERROR` count **0** (4 `opencode-limits` lines = 2 enable/disable pairs).
+  (5) Redaction-safe leak count (`leakcheck.py`, 4 patterns built in memory
+  from `auth.json`/`account.json`/`service.json` values incl. the derived
+  Basic credential, counts only) over the harness transcript, shell log, ref
+  stderr, Eval payloads and CSS colour probe → `LEAKCOUNT patterns=4 hits=0`.
+  (6) CSS-only status-class tweak: temp `.opencode-limits-status-ok`
+  `#3584e4 → #00ff00`, literal `./scripts/reload.sh` → `OK: disabled` /
+  `OK: enabled` / `(@as [],)` / `OK: reload done` (exit 0), then Eval'd theme
+  nodes of all three fills `[0,255,0,255]` with class
+  `…opencode-limits-status-ok` (hot reload works; no restart);
+  `stylesheet.css` restored and `md5sum -c` OK.
+  (7) `./scripts/pack.sh` → `note: lib/ shipped via --extra-source=lib` +
+  `OK: zip audit passed (5 required entries present, nothing unexpected)`
+  (zip also lists `lib/{usage,keys,client}.js`).
+  Screenshot `s4-popup.png` (crop `s4-popup-crop.png`): three bars with
+  distinct live fill lengths (full / half / quarter), suffixes and countdowns,
+  Preferences action.
+  **Notes for the planner (nothing blocking):**
+  (a) `_renderError` is deliberately minimal in S4 (keep-or-zero only, no
+  status row/strings — S5 owns that and can build on the seam). The
+  `none` state already reaches `_renderError('none', source)` when the
+  resolver yields no key.
+  (b) Debug handles: `ind._barFills` kept, added `ind._barSuffixes` /
+  `ind._barCountdowns` (label arrays used by the oracle and useful for S8);
+  `_lastModel` / `_lastFetchAt` / `_fetchCount` / `_state` are owned by the
+  extension and mirrored onto the indicator by `_syncDebug()` (one source of
+  truth; the mirrors die with the indicator — S6's throttle should read
+  `this._lastFetchAt` on the extension). Bound seams `ind._renderUsage` /
+  `ind._renderError` are exposed because Eval cannot `import`; S5's
+  `ind._renderError(kind, source)` calls work.
+  (c) Auto-detect getter is schema-tolerant per S2 note (b):
+  `settings.settings_schema.has_key('key-auto-detect')` else `true`, so S5's
+  new key takes effect with no extension.js change.
+  (d) `_fetchCount` counts `/usage` requests only (not the local-service
+  credential call, not the no-key path); `_lastFetchAt` is stamped when the
+  request settles, including error results — matches S6's "≥ 60 s since last
+  fetch" throttle wording.
+  (e) Politeness: this task used ≈7 one-shot `opencode.ai` requests total
+  (2 harness runs × up to 2 enable-refreshes + 1 standalone reference probe);
+  the retry-once rule was not needed.
+  (f) Harness gotchas for S5/S8 reuse: `org.gnome.Shell.Eval` JSON-encodes its
+  return value, so a string return arrives double-encoded (`extract_payload`
+  unwraps layers); the screenshot D-Bus signature on 51.1 is
+  `Screenshot(b include_cursor, b flash, s filename)` — three params, not the
+  two the S4 verification snippet implies.
+  (g) Zero `Gtk`/`Adw`/`vertical` in extension.js, no `menu.close` calls,
+  comment-aware `async disable` grep prints nothing (sync disable), no key /
+  Authorization / password anywhere in a log path — only the two
+  `enabled`/`disabled` lines.
 - S5: _pending_
 - S6: _pending_
 - S7: _pending_

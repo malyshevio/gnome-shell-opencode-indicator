@@ -1,4 +1,6 @@
 import Clutter from 'gi://Clutter';
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -7,23 +9,52 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
-const TRACK_WIDTH_EM = 10;
+import {UsageClient} from './lib/client.js';
+import {resolveKey} from './lib/keys.js';
+import {fillWidthStyle, formatCountdown, remainingPercent} from './lib/usage.js';
 
-// Static demo values; replaced by live API data in a later milestone.
-const DEMO_LIMITS = [
-    {title: '5-hour', remaining: 0.70},
-    {title: 'Weekly', remaining: 0.40},
-    {title: 'Monthly', remaining: 0.95},
+// API window names in popup order, with the display titles from M1.
+const WINDOWS = [
+    {key: 'rolling', title: '5-hour'},
+    {key: 'weekly', title: 'Weekly'},
+    {key: 'monthly', title: 'Monthly'},
 ];
 
-function fillWidthStyle(fraction) {
-    const em = (fraction * TRACK_WIDTH_EM).toFixed(1).replace(/\.0$/, '');
-    return `width: ${em}em`;
+// GLib-backed readFile seam for the key resolver: file text or null.
+function readTextFile(path) {
+    try {
+        const [ok, bytes] = GLib.file_get_contents(path);
+        return ok ? new TextDecoder().decode(bytes) : null;
+    } catch {
+        return null;
+    }
+}
+
+// The key-auto-detect schema key lands with S5; while it is absent the setting
+// must read as ON. GLib's get_boolean on a missing key silently returns false,
+// which would disable auto-detection instead of trusting the default.
+function autoDetectEnabled(settings) {
+    try {
+        if (!settings.settings_schema.has_key('key-auto-detect'))
+            return true;
+        return settings.get_boolean('key-auto-detect');
+    } catch {
+        return true;
+    }
 }
 
 export default class OpenCodeLimitsExtension extends Extension {
     enable() {
         const log = this.getLogger ? this.getLogger() : console;
+
+        this._settings = this.getSettings();
+        this._client = new UsageClient();
+        this._cancellable = new Gio.Cancellable();
+        this._rows = [];
+        this._lastModel = null;
+        this._lastFetchAt = 0;
+        this._fetchCount = 0;
+        this._state = {kind: 'loading', source: 'none'};
 
         this._indicator = new PanelMenu.Button(0.0, 'OpenCode Limits', false);
         this._indicator.add_child(new St.Icon({
@@ -31,15 +62,22 @@ export default class OpenCodeLimitsExtension extends Extension {
             style_class: 'system-status-icon',
         }));
 
+        // Render seams callable from the unsafe-mode Eval harness (Eval code
+        // cannot import modules, so the indicator carries the entry points).
+        this._indicator._renderUsage = model => this._renderUsage(model);
+        this._indicator._renderError = (kind, source) => this._renderError(kind, source);
+
         this._indicator._barFills = [];
-        for (const limit of DEMO_LIMITS) {
+        this._indicator._barSuffixes = [];
+        this._indicator._barCountdowns = [];
+        for (const {key, title} of WINDOWS) {
             const row = new PopupMenu.PopupBaseMenuItem({reactive: false});
-            row.add_child(new St.Label({text: limit.title}));
+            row.add_child(new St.Label({text: title}));
 
             const track = new St.Bin({style_class: 'opencode-limits-bar-track'});
             const fill = new St.Bin({
                 style_class: 'opencode-limits-bar-fill',
-                style: fillWidthStyle(limit.remaining),
+                style: fillWidthStyle(0),
                 x_expand: true,
                 x_align: Clutter.ActorAlign.START,
                 y_expand: true,
@@ -48,17 +86,25 @@ export default class OpenCodeLimitsExtension extends Extension {
             track.set_child(fill);
             row.add_child(track);
 
-            row.add_child(new St.Label({
-                text: `${Math.round(limit.remaining * 100)}% left`,
-            }));
+            const suffix = new St.Label({text: ''});
+            row.add_child(suffix);
+            const countdown = new St.Label({text: ''});
+            row.add_child(countdown);
 
             this._indicator.menu.addMenuItem(row);
+            this._rows.push({key, fill, suffix, countdown});
             this._indicator._barFills.push(fill);
+            this._indicator._barSuffixes.push(suffix);
+            this._indicator._barCountdowns.push(countdown);
         }
 
         this._indicator.menu.addAction('Preferences', () => this.openPreferences());
 
         Main.panel.addToStatusArea(this.uuid, this._indicator);
+
+        // Fire-and-forget first refresh: an unexpected rejection must render
+        // the network state, never become an unhandled rejection.
+        this._refresh().catch(() => this._renderError('network-error', 'none'));
 
         log.log(`${this.uuid}: enabled`);
     }
@@ -67,9 +113,125 @@ export default class OpenCodeLimitsExtension extends Extension {
         // must stay synchronous: async disable() throws on Shell 51
         const log = this.getLogger ? this.getLogger() : console;
 
-        this._indicator.destroy();
-        this._indicator = null;
+        if (this._cancellable) {
+            this._cancellable.cancel();
+            this._cancellable = null;
+        }
+        if (this._client) {
+            this._client.destroy();
+            this._client = null;
+        }
+
+        this._settings = null;
+        this._rows = [];
+        this._lastModel = null;
+        this._lastFetchAt = 0;
+        this._fetchCount = 0;
+        this._state = {kind: 'loading', source: 'none'};
+
+        if (this._indicator) {
+            this._indicator.destroy();
+            this._indicator = null;
+        }
 
         log.log(`${this.uuid}: disabled`);
+    }
+
+    // Resolve the key, fetch, render. The indicator captured at entry is the
+    // liveness token: disable() nulls it, and every await re-checks it before
+    // touching actors or fields.
+    async _refresh() {
+        const ind = this._indicator;
+        const client = this._client;
+        const cancellable = this._cancellable;
+        if (!ind || !client || !this._settings)
+            return;
+        const settings = this._settings;
+
+        const {key, source} = await resolveKey({
+            getSettingsValue: () => settings.get_string('api-key'),
+            getAutoDetect: () => autoDetectEnabled(settings),
+            dataDir: GLib.get_user_data_dir(),
+            stateDir: GLib.get_user_state_dir(),
+            readFile: readTextFile,
+            fetchJson: (url, opts) => client.fetchJson(url, opts),
+            cancellable,
+        });
+        if (this._indicator !== ind)
+            return;
+
+        if (key === null) {
+            this._renderError('none', source);
+            return;
+        }
+
+        const result = await client.fetchUsage(key, cancellable);
+        if (this._indicator !== ind || result.kind === 'cancelled')
+            return;
+
+        this._fetchCount += 1;
+        this._lastFetchAt = Date.now();
+        if (result.kind === 'ok')
+            this._renderUsage(result.usage, source);
+        else
+            this._renderError(result.kind, source);
+    }
+
+    // Render a parsed usage model: remaining fraction per bar (percent is
+    // used, so remaining = 100 - percent), suffix label, reset countdown and
+    // the status color class.
+    _renderUsage(model, source = 'none') {
+        if (!this._indicator)
+            return;
+
+        for (const row of this._rows) {
+            const window = model[row.key];
+            if (!window)
+                continue;
+            const remaining = remainingPercent(window.percent);
+            row.fill.style = fillWidthStyle(remaining / 100);
+            row.fill.set_style_class_name(
+                `opencode-limits-bar-fill ${window.status === 'rate-limited'
+                    ? 'opencode-limits-status-limited'
+                    : 'opencode-limits-status-ok'}`);
+            row.suffix.set_text(`${remaining}% left`);
+            row.countdown.set_text(
+                `resets in ${formatCountdown(window.resetsAt, Date.now())}`);
+        }
+
+        this._lastModel = model;
+        this._state = {kind: 'ok', source};
+        this._syncDebug();
+    }
+
+    // Error states: keep the last bars when a fetch ever succeeded, otherwise
+    // zero them. Never leave a partial mix (S5 builds the status row on top).
+    _renderError(kind, source = 'none') {
+        if (!this._indicator)
+            return;
+
+        if (!this._lastModel) {
+            for (const row of this._rows) {
+                row.fill.style = fillWidthStyle(0);
+                row.fill.set_style_class_name('opencode-limits-bar-fill');
+                row.suffix.set_text('–');
+                row.countdown.set_text('–');
+            }
+        }
+
+        this._state = {kind, source};
+        this._syncDebug();
+    }
+
+    // Debug mirrors on the indicator for the headless Eval harness; they die
+    // with the indicator, so they cannot go stale after disable().
+    _syncDebug() {
+        const ind = this._indicator;
+        if (!ind)
+            return;
+        ind._lastModel = this._lastModel;
+        ind._lastFetchAt = this._lastFetchAt;
+        ind._fetchCount = this._fetchCount;
+        ind._state = this._state;
     }
 }
