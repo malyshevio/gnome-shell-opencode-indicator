@@ -8,8 +8,8 @@
 | Created | 2026-12-10 |
 | Revised | 2026-12-10 — post-S1 re-scope: `authorization_code`/PKCE/loopback is dead (the Console consent page rejects probe-registered clients); the mechanism is the Console **device flow** (`/console/auth/device/*`, fixed public client `opencode-cli`). S2–S8 re-scoped accordingly; S1 kept as history. |
 | Amended | 2026-12-10 — post-S4 feedback (scope gap): the prefs "OpenCode account" UI described in the Context was owned by no task while S7's manual acceptance depends on it; task **S9** added (ordered after S5, before S7). S1–S8 IDs deliberately **not** renumbered so recorded feedback stays valid. |
-| Status | 🚧 planned (revised; S1 ✅ done) |
-| Verification verdict | — (planner fills at cycle end) |
+| Status | ☑ implemented — ✅ verified 2026-12-10 (planner verdict **PASS**) |
+| Verification verdict | **PASS** — all four ROADMAP M3 acceptance bullets hold against the S8 evidence table (quality-checked; browser-bound evidence legitimately references S7's real-UI run): (a) clean profile (`api-key=''` + `key-auto-detect=false`, premise probed `source=none`) → real device-flow sign-in alone → `{kind:'ok', source:'oauth'}`, bars `100/49/25 % left` == a fresh reference `/usage` fetch with the session Bearer (200, exact match; `s7-a-clean-profile.json` + `s7-a-popup.png`); (b) forced expiry → real refresh grant, **`rotated=yes`** (both tokens, twice), `expires_in≈2592001 s` (30 days), bars intact (`s7-b-forced-refresh.json`) + fixture-layer rotation/single-flight proofs (S3/S6: 2 callers → 1 POST); (c) real-UI Sign out → 3 keys `''`/`''`/`int64 0` in **both** `gsettings` and raw `dconf`, re-verified fresh offline in S8 (`c-acceptance-fresh.txt`, `final-state.txt`); (d) `TOTAL-TOKEN-LEAK-HITS=0` (9 in-memory patterns) over journal + evidence + repo (S8 fresh sweep, `s8-leakcheck.log`; S7 pre/post scans also 0) and zero logging statements in `prefs.js` + all `lib/*.js`. **Honest caveats (none fail a bullet):** the waiting-row prefs UX (`Waiting for browser…` / `Approval code: %s`) is model/source-proven only — never captured on screen (S7 note 5); revocation's server-side effect is unobservable and its body shape unverified — the wipe is unconditional by design (A5); the real desktop session runs pre-S6 JS until one re-login, so the acceptance bars were measured in the headless fresh-process shell on **real** dconf (real shell, real settings — not fixture-only); S7's ≤6 live line overran to **14** (two events: human sign-out before the objective legs; two coder script bugs — dconf-flush writer + `reference.js` missing `await`) and the sprint total is **24** (S1 10 + S7 14 + S8 0) against the plan's documented cap **20** (= S1 ≤10 + S7 ≤6 + S8 ≤4; post-S1 line "≲10" → 14) — i.e. +4/20% over plan, well below sprint-002's ≈33; the "≈24 vs ~28" reading only holds against 28 = 10+14+S8's unspent 4, which is not a documented budget line. Deviations **ratified** (records in `docs/planning/architecture.md`): S1 device-flow mechanism swap (A1), S2 deadline rule + S3 `timeoutMs` seam & revoke-hint order (A7/A4), S4 first-poll-through-`nextPollStep` + `openUrl`-before-`onWaiting` (A7), S5 credential normalizer (A7), S6 inline store + self-write filter incl. the expired-row no-op consequence (A7), S9 store duplication → M4 (A8), S7 real-dconf+guard over a separate profile (A9.4), `Gio.Settings.sync()` for one-shot writers (A9.1) and the DCONF_PROFILE-per-client gotcha (A9.2). |
 
 ## Goal
 
@@ -1229,14 +1229,14 @@ reports, the planner records the verdict).
 
 **Acceptance criteria:**
 
-- [ ] All four ROADMAP M3 acceptance bullets have recorded passing evidence
+- [x] All four ROADMAP M3 acceptance bullets have recorded passing evidence
       in one table (browser-bound evidence may reference the S7 run — say so
       explicitly).
-- [ ] 5× armed toggle torture: no leftovers, no errors, no orphan sources;
+- [x] 5× armed toggle torture: no leftovers, no errors, no orphan sources;
       settings-storm collapses to ≤ 1 fetch.
-- [ ] Redaction-safe token-leak counts are 0 across journal + evidence +
+- [x] Redaction-safe token-leak counts are 0 across journal + evidence +
       repo for the whole sprint window.
-- [ ] Test values reset; checkboxes S1–S9 all marked (or blockers listed).
+- [x] Test values reset; checkboxes S1–S9 all marked (or blockers listed).
 
 **Verification (runnable):** the commands of notes 1–4 (sub-checks reuse
 S6's Eval snippets and S7's compare script); final summary pasted into
@@ -2360,3 +2360,98 @@ nothing from `tests/`); code grep: zero `console`/`.log(`/`print(` in
    the row flipped to `Signed in`; the exact hint line was not captured on
    screen). Close-mid-flow remains S9's model proof (S9 risk 1) — unchanged,
    nothing in S7 contradicted it.
+
+### S8 — M3 acceptance sweep + hygiene + dconf-safe torture (2026-12-10)
+
+**Status: done — evidence only, no code change. Zero live `opencode.ai`
+requests** (S7's recommendation): all four acceptance legs reuse S7's live run;
+the S8 harness talked only to a loopback fixture (6 requests) and the final
+sweep was read-only/offline. Evidence in `/tmp/opencode/m3-s8/`
+(`s8-harness.log`, `s8-results.txt`, `s8-tort-*.{json,raw}`,
+`s8-storm.json`, `s8-errors-{1..5}.txt`, `s8-tort-*-timer.raw`, `reg-*.out`,
+`pack.log`, `c-acceptance-fresh.txt`, `final-state.txt`, `s8-leakcheck.log`,
+`real-enabled-before/after.txt`).
+
+**Harness discipline.** One throwaway headless shell
+(`dbus-run-session gnome-shell --headless --no-x11 --wayland --unsafe-mode`)
+under an **isolated dconf profile** written as `user-db:m3s8`, using the
+S9-corrected form **`env DCONF_PROFILE=… dbus-run-session -- bash inner.sh`**
+(the profile env outside the session, so D-Bus-activated services inherit it).
+The mandatory real-dconf guard snapshotted/restored `enabled-extensions` + the
+six extension keys; **real `enabled-extensions` stayed byte-identical
+(654 B)** and the isolated db was removed at exit (`~/.config/dconf/` back to
+just `user`). Fixture AS + fixture `/usage` are loopback; the headless shell log
+has **0** `opencode.ai` strings.
+
+#### ROADMAP M3 acceptance — four bullets
+
+| # | ROADMAP bullet | Verdict | Evidence |
+|---|---|---|---|
+| (a) | Clean profile, no local install, no pasted key → sign-in alone gets all three bars working | **PASS** | S7 live run (`s7-a-clean-profile.json`): `api-key ''` + `key-auto-detect=false` asserted in-run; state `{kind:'ok', source:'oauth'}`; bars `100 / 49 / 25 % left`, fills `10em / 4.9em / 2.5em`; ONE reference `/usage` with the session Bearer → `REF status=200 rolling=100 weekly=49 monthly=25`, exact match; `s7-a-popup.png`; clean-profile premise `clean-profile-probe.out` → `source=none key=null reads=0 fetches=0`. **Browser-bound: S7's manual approval; not re-run in S8 (by design).** |
+| (b) | Refresh keeps it working after `expires` | **PASS** | S7 live run (`s7-b-forced-refresh.json`, `rotated.txt`): `oauth-expires-at` forced to `now-100` → real refresh grant at `/console/auth/device/token`, **`rotated=yes`** (+`access-rotated=yes`), `expires_in≈2592001 s (30 days)`, state back to `ok`/`oauth`, `fetchCount 1→2`, bars intact. Fixture-layer rotation + single-flight already proven in S3/S6 (2 concurrent callers → 1 token POST). |
+| (c) | Revocation/logout leaves no tokens on disk | **PASS** | S7 real-UI Sign out (`ui-signout-final-evidence.txt`): `gsettings` `''`/`''`/`int64 0` **and** raw `dconf read` `''`/`''`/`int64 0` (best-effort revocation is unobservable by design; the wipe is unconditional). **Fresh offline re-verification in S8** (`c-acceptance-fresh.txt` at 15:31Z and `final-state.txt` at 15:35Z): all three keys empty in both `gsettings` and raw dconf. Redaction scan finds no token-material file content (0 REAL hits below). |
+| (d) | No token material in logs | **PASS** | Fresh S8 sweep (`s8-leakcheck.log`, patterns built in memory: current dconf values — empty now — + `Bearer`/`st_`/`rt_`/`oc_sk_`/device-code JSON shapes + dummy literals): journal **858 865 chars → REAL 0**, evidence **13 325 762 chars → REAL 0**, repo **666 141 chars → REAL 0**, **`TOTAL-TOKEN-LEAK-HITS=0`** (9 patterns). S7's `leakcheck-post.log` already recorded `TOTAL-TOKEN-LEAK-HITS=0`. Fixture literals appear only in test sources/suite stdout (evidence 65, repo 25 — dummy by construction). Code: zero `console`/`.log(`/`print(` in `prefs.js` + all `lib/*.js`. |
+
+#### Offline regression sweep (all green)
+
+| Check | Result |
+|---|---|
+| `gjs -m tests/{usage,keys,oauth,oauth-manager,signin,prefs-account}-test.js` | exit 0 each, `ALL PASS`; 67 / 87 / 97 / 105 assertions for oauth / manager / signin / prefs-account (usage + keys print `ALL PASS` via Gjs console) |
+| `node --check` on `extension/extension.js`, `extension/prefs.js`, `extension/lib/*.js` | 7/7 OK |
+| `glib-compile-schemas --strict extension/schemas/` | `SCHEMA-OK` |
+| comment-aware `async disable` grep | prints nothing (`SYNC-DISABLE-OK`) |
+| logging grep over `prefs.js` + `lib/*.js` | no match (`NO-LOG-OK`) |
+| `./scripts/pack.sh` | audit green: 5 required entries; zip has `extension.js`, `prefs.js`, `metadata.json`, schema XML, stylesheet and `lib/{client,keys,oauth,signin,usage}.js`; **nothing from `tests/`** |
+
+#### Teardown torture + settings storm (loopback only)
+
+5× enable → armed timer → disable with a live oauth session, plus one storm
+phase: **126 PASS / 0 FAIL**, `HARNESS-FAILS=0`.
+
+| Assertion per iteration | Result (all 5) |
+|---|---|
+| enabled: indicator present, `ok`/`oauth`, `fetchCount 1`, timer armed, oauth handler connected | PASS |
+| disabled: indicator gone; `timerId`, `settingsChangedId`, `apiKeyChangedId`, `autoDetectChangedId`, `oauthTokenChangedId`, `menuOpenId` all `null`; client/cancellable/settings/indicator/tokenManager/tokenStore `null`; snapshot length 0; actor sweep `[]` | PASS |
+| `find_source_by_id(timerId) === null` (source actually removed, not just nulled) | **GONE** — PASS |
+| `GetExtensionErrors` → `(@as [],)` | PASS — `s8-errors-{1..5}.txt` |
+
+Storm: expired session + three rapid oauth-key writes plus three more access-token
+writes while the token POST was paused → **`fetchCount 1` (≤1), `TREQ delta 1`,
+`UREQ delta 1`**, rotated access+refresh persisted (`s8-storm.json`) — the
+`_inFlight` guard collapses the signal storm.
+
+Hygiene: **0 `JS ERROR`** in the shell log, 0 dummy literals in the shell log,
+0 `opencode.ai` strings. Fixture totals `TREQ=1 UREQ=6 RREQ=0` — all loopback.
+The isolated profile's `enabled-extensions` is auto-populated with four distro
+default extensions by the brand-new shell (harness artifact, not ours); our UUID
+is absent after the final disable, and the **real** key is the byte-identical
+check that matters.
+
+#### Final state (verified after the harness)
+
+`oauth-access-token '' / oauth-refresh-token '' / oauth-expires-at int64 0` in
+both `gsettings` and raw dconf; `api-key ''`; `key-auto-detect true`;
+`polling-interval 300`; real `enabled-extensions` unchanged (654 B); dev symlink
+`opencode-limits@… → …/gnome-shell-opencode-indicator/extension` intact
+(`extension.js` readable through it); repo tree has no evidence/harness strays
+(only the gitignored `dist/` zip and `extension/schemas/gschemas.compiled`).
+
+**Live-operation ledger for S8: 0.** Sprint 003 total: S1 10 (closed) + S7 14
+(overrun, recorded there) + S8 0 = 24; no live request was needed to complete
+the sweep.
+
+**Notes for planning (none blocking):**
+
+1. The real desktop session still runs pre-S6 JS (S6 note 4 / S7 note 1), so
+   the live popup shows OAuth bars only after one re-login. S8 used the same
+   fresh-process headless route as S7 — that process *is* a real shell reading
+   the real settings, so the acceptance evidence is not fixture-only. The
+   optional user click checks (M4/user) remain open and are not part of M3.
+2. Fresh-profile artifact worth remembering: a throwaway dconf profile's
+   `enabled-extensions` grows the distro's default extension set when the
+   headless shell starts. Future harnesses must compare the **real** key for
+   the "unchanged" requirement, not the isolated one.
+3. No new sprint-003 risks surfaced. The S9 gotcha (profile env must sit
+   outside `dbus-run-session`) and the S7 dconf-flush hazard (`Gio.Settings
+   .sync()` in one-shot writers) were both respected; no one-shot writer was
+   used in S8.

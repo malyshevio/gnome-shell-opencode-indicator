@@ -16,7 +16,7 @@ goal list.
 |---|---|---|---|
 | 1 | Research: OpenCode API | ✅ done | `docs/research/opencode-api.md` (verified 2026-12-09) |
 | 2 | Research: GNOME Shell platform | ✅ done | `docs/research/gnome-shell.md` (verified 2026-12-09) |
-| 3 | Implementation | 🚧 in progress | M1 ✅ (`docs/sprints/sprint-001.md`), M2 ✅ (`docs/sprints/sprint-002.md`) — M3 next |
+| 3 | Implementation | 🚧 in progress | M1 ✅ (`docs/sprints/sprint-001.md`), M2 ✅ (`docs/sprints/sprint-002.md`), M3 ✅ (`docs/sprints/sprint-003.md`) — M4 next |
 
 ## Milestones (Phase 3)
 
@@ -60,23 +60,41 @@ overran the estimate, interactive click checks remain with the user.
 expired key shows a clear "key expired/invalid" state; `journalctl` shows no
 key material; polling stops cleanly on disable (no orphan sources).
 
-### M3 — "Sign in with OpenCode" (OAuth) — ⏭️ next
+### M3 — "Sign in with OpenCode" (device flow) — ✅ done
 
-- Native OAuth 2.0 (authorization code + PKCE S256, loopback redirect via a
-  tiny Soup listener) against the discovered Console AS; dynamic client
-  registration if required. Discovery metadata and flow: see
-  `docs/research/opencode-api.md`.
-- Prefs: "Sign in with OpenCode…" button → browser → done; tokens stored with
-  refresh handling; access token used as Bearer on `/usage` (verified).
-- Sign-out = revocation via `revocation_endpoint` + token wipe.
-- Key resolver gains the OAuth session as a source above auto-detect.
+**Status:** ✅ done — accepted 2026-12-10 (planner verdict PASS).
+Evidence: `docs/sprints/sprint-003.md` (S1–S9 feedback, S8 acceptance table +
+verdict line). Standing caveats (see Risks): the waiting-row prefs UX is
+model/source-proven only (never captured on screen); revocation's server-side
+effect is unobservable (wipe is unconditional by design); the live desktop
+popup shows OAuth bars only after one re-login (acceptance evidence is the
+headless fresh-process shell on real dconf); the S7 live-request line
+overran (14 vs ≤ 6).
+
+- Sign-in is the Console **device flow** — `POST
+  https://opencode.ai/console/auth/device/code` + poll `POST …/device/token`,
+  fixed public client `opencode-cli` (contract: `docs/research/opencode-api.md`).
+  The originally planned authorization_code + PKCE + loopback flow is
+  structurally rejected by the Console consent screen (sprint-003 S1; decision
+  record `docs/planning/architecture.md` A1) — no listener, no redirect URI,
+  no registration.
+- Prefs: "Sign in with OpenCode…" button → browser → approval → tokens stored
+  (three GSettings keys, access token written last) with automatic
+  single-flight, rotation-aware refresh (live-confirmed: rotation yes, TTL
+  ≈ 30 days); access token used as Bearer on `/usage` (live-verified).
+- Sign-out: best-effort revocation via `revocation_endpoint` (semantics
+  unverified — the CLI never calls it) + **unconditional** local token wipe.
+- Key resolver gains the OAuth session as source `oauth` — above auto-detect,
+  below the explicit settings key; a session error never silently falls
+  through to auto-detect (popup shows `Sign-in expired or invalid` /
+  `Sign in again in Preferences`).
 
 **Acceptance:** on a clean profile with no local OpenCode install and no
 pasted key, the sign-in flow alone gets all three bars working; refresh keeps
 it working after `expires`; revocation/logout leaves no tokens on disk; no
 token material in logs.
 
-### M4 — Polish: UX and resilience
+### M4 — Polish: UX and resilience — ⏭️ next
 
 - Indicator icon reflects the tightest limit (e.g. turns warning-colored when
   `rate-limited`); tooltips.
@@ -104,10 +122,59 @@ checklist in the sprint file fully ticked; published or ready to publish.
 
 ## Risks / open items
 
-- OAuth acceptance of session tokens on `/usage` is verified but undocumented
-  → keep the `oc_sk_` key path as the stable fallback (M3 risk).
-- Unregistered public OAuth clients at `token_endpoint`: unverified — dynamic
-  registration may be mandatory (M3 risk).
+- OAuth session tokens on `/usage` are live-verified twice (2026-12-09 CLI
+  token, 2026-12-10 device-flow token) but **undocumented** → keep the
+  `oc_sk_` key path as the stable fallback; if the AS ever revokes session
+  access the extension degrades to key sources (unchanged risk).
+- ~~Unregistered public OAuth clients at `token_endpoint`~~ — resolved
+  2026-12-10 (sprint-003 S1): moot — the working sign-in is the device flow
+  with the fixed public `opencode-cli` client; RFC 7591 registration works
+  but its clients are rejected by the Console consent screen.
+- M4 item (sprint-003 S9 note 1): token-store duplication — `extension.js`
+  ships an inline `makeSettingsTokenStore` while `lib/oauth.js` owns the
+  shared `makeGsettingsTokenStore` (byte-identical behaviour). Collapse onto
+  the shared factory (one-line import swap + S6 harness re-run); see
+  `docs/planning/architecture.md` A8.
+- M4 item (sprint-003 S6 note 2): the `changed::oauth-access-token`
+  self-write filter makes an external sign-out while the popup shows the
+  `Sign-in expired or invalid` row a no-op (both states say "sign in again") —
+  accepted for M3, revisit if the UX should react (architecture A7).
+- M4 item (sprint-003 risk 4): a 401 on `/usage` with a fresh-looking session
+  token renders `Sign-in expired or invalid` without a one-shot
+  401→refresh→retry — add the retry in M4.
+- Waiting-row UX (sprint-003 S7 note 5): the `Waiting for browser…` /
+  `Approval code: %s` rows and close-mid-flow are proven at the model + flow
+  layer and by source self-check only — **never captured on screen**. Live
+  confirmation joins the M4/user manual pass (after the re-login).
+- Revocation semantics (sprint-003 S7 note 4): the `revocation_endpoint`
+  body shape and effect remain unverified/unobservable (the CLI never calls
+  it) — best-effort by design; the token wipe is unconditional and does not
+  depend on it.
+- Re-login note (sprint-003 S6 note 4 / S7 note 1 / S8 note 1): the real
+  desktop session runs pre-M3 JS until one re-login — the live popup shows
+  OAuth bars and the sign-in-expired row only after that. M3 acceptance
+  evidence comes from the headless fresh-process harness reading the **real**
+  settings (real shell, real dconf), not fixture-only.
+- dconf hazards (sprint-003 S7 note 3 / S9 gotcha / S8 note 2; architecture
+  A9): (i) one-shot GSettings/dconf writers must call `Gio.Settings.sync()`
+  before exit — a short-lived writer can silently lose string writes
+  (observed); (ii) `DCONF_PROFILE` is resolved **per client** and
+  D-Bus-activated services inherit the daemon's env — set the profile
+  **outside** `dbus-run-session`; (iii) a throwaway profile's
+  `enabled-extensions` grows the distro default set — the "unchanged" check
+  must compare the **real** key; (iv) when the harness must see the user's
+  tokens, use the real dconf + snapshot/restore guard — copying tokens into a
+  second db would break the one-place-on-disk rule.
+- Live-request budget (sprint-003): S7 spent **14** live operations against
+  its ≤ 6 line (two overrun events: the human signed out before the objective
+  legs ran; two coder script bugs — a dconf-flush writer and a
+  `reference.js` without top-level `await`). Sprint total **24** (S1 10 + S7
+  14 + S8 0) against the plan's documented cap **20** (S1 ≤ 10 + S7 ≤ 6 + S8
+  ≤ 4; post-S1 line "≲ 10" → 14): +4 / +20% over plan, though well below
+  sprint-002's ≈ 33, and S8 adopted S7's recommendation to spend zero. Future
+  plans: order manual steps so a human action cannot precede the objective
+  legs, and count the fixed harness sequence (this one was exactly 6) as the
+  baseline.
 - Dev loop (resolved 2026-12-09, kept for the record): `--devkit`/`--nested`
   are rejected on the dev machine's Solus 51.1 build and GNOME 50+ plain
   builds cannot run a nested window at all — the **headless fresh-process
