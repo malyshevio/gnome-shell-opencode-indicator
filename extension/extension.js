@@ -246,11 +246,34 @@ export default class OpenCodeLimitsExtension extends Extension {
         this._indicator._barFills = [];
         this._indicator._barSuffixes = [];
         this._indicator._barCountdowns = [];
+        // S6 geometry mirrors: the wrapper box and the track it centers (the
+        // harness measures both against the row height).
+        this._indicator._barTrackBoxes = [];
+        this._indicator._barTracks = [];
         for (const {key, title} of WINDOWS) {
             const row = new PopupMenu.PopupBaseMenuItem({reactive: false});
             row.add_child(new St.Label({text: title}));
 
-            const track = new St.Bin({style_class: 'opencode-limits-bar-track'});
+            // Thinner bars (sprint-004 S6). The row is a horizontal box layout
+            // and stretches its children cross-axis unconditionally
+            // (sprint-001 finding B), so a track that IS the row's child is
+            // always as tall as the row and its CSS `height: 0.6em` is only a
+            // floor. The wrapper box is therefore what the row stretches; it
+            // does not expand horizontally, so the row's preferred width (and
+            // hence the popup width) is unchanged. Inside the wrapper,
+            // St.Bin's ClutterBinLayout centers the non-expanding track at its
+            // natural size (sprint-001 finding A) — the CSS height finally
+            // applies. `x_align: START` keeps the track/suffix/countdown
+            // alignment of the old direct-child layout (Bin centers by
+            // default); `y_align: CENTER` is stated explicitly because the
+            // whole point of the wrapper is the vertical alignment.
+            const trackBox = new St.Bin({x_expand: false, y_expand: false});
+            const track = new St.Bin({
+                style_class: 'opencode-limits-bar-track',
+                x_align: Clutter.ActorAlign.START,
+                y_expand: false,
+                y_align: Clutter.ActorAlign.CENTER,
+            });
             const fill = new St.Bin({
                 style_class: 'opencode-limits-bar-fill',
                 style: fillWidthStyle(0),
@@ -260,7 +283,8 @@ export default class OpenCodeLimitsExtension extends Extension {
                 y_align: Clutter.ActorAlign.FILL,
             });
             track.set_child(fill);
-            row.add_child(track);
+            trackBox.set_child(track);
+            row.add_child(trackBox);
 
             const suffix = new St.Label({text: ''});
             row.add_child(suffix);
@@ -268,10 +292,12 @@ export default class OpenCodeLimitsExtension extends Extension {
             row.add_child(countdown);
 
             this._indicator.menu.addMenuItem(row);
-            this._rows.push({key, fill, suffix, countdown});
+            this._rows.push({key, trackBox, track, fill, suffix, countdown});
             this._indicator._barFills.push(fill);
             this._indicator._barSuffixes.push(suffix);
             this._indicator._barCountdowns.push(countdown);
+            this._indicator._barTrackBoxes.push(trackBox);
+            this._indicator._barTracks.push(track);
         }
 
         this._indicator.menu.addAction('Preferences', () => this.openPreferences());

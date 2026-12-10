@@ -534,14 +534,14 @@ via `./scripts/reload.sh`.
 
 **Acceptance criteria:**
 
-- [ ] Harness: Eval-measured `track.get_transformed_size()` height ≈ 0.6em
+- [x] Harness: Eval-measured `track.get_transformed_size()` height ≈ 0.6em
       (≈ 8–9 px at default scale) and **strictly less than** the row height;
       fill height == track height. With the S2 fixture the fill **widths**
       still measure 6.5/7.5/9.5 em-equivalent px (S2's S5-of-001 geometry
       compare pattern).
-- [ ] Screenshot (throwaway virtual monitor) shows visibly thinner bars than
+- [x] Screenshot (throwaway virtual monitor) shows visibly thinner bars than
       the v0.3.0 popup (attach both for the verdict).
-- [ ] `GetExtensionErrors` `(@as [],)`; no new signals/sources.
+- [x] `GetExtensionErrors` `(@as [],)`; no new signals/sources.
 
 **Verification (runnable):** harness `/tmp/opencode/m4-s6/` (S2 shape +
 screenshot via `org.gnome.Shell.Screenshot(b, b, s)`).
@@ -1531,6 +1531,173 @@ state) and confirm the hint wraps under the primary and the popup does not
 widen; hover the panel icon with the popup closed to confirm the tooltip still
 repeats the primary label. Harness cannot click the panel, so these click-level
 checks stay manual.
+
+### S6 — Thinner bars (0.6em becomes real) (2026-12-10)
+
+**Status: done.** Two files touched, nothing else: `extension/extension.js`
+(the row now adds a wrapper `St.Bin` around the track; two harness mirrors) and
+`extension/stylesheet.css` (comments only — no literal or class change). No
+schema / prefs / `lib/` / `tests/` changes. Zero live `opencode.ai` traffic:
+every `/usage` GET went to the loopback fixture (4 in the main run), plus two
+*separate* startup-probe shells that rendered bars through the seam (0 GETs).
+
+**What landed (plan route 1 — the wrapper, not the row-padding fallback)**
+
+1. Per row the structure is now `[row] -> trackBox (St.Bin) -> track (St.Bin,
+   `.opencode-limits-bar-track`) -> fill`. The menu row stretches **trackBox**
+   (finding B's cross-axis stretch now lands on the wrapper); `trackBox` does
+   not expand horizontally, so the row's preferred width — and therefore the
+   popup width — is byte-identical to before (measured: menu box 364 px, the
+   same number sprint-004 S5 recorded for an ok render).
+2. The track is a non-expanding child of the wrapper with explicit
+   `y_expand: false`, `y_align: CENTER` and `x_align: START`. ClutterBinLayout
+   centers a non-expanding child at its natural size (finding A), so the CSS
+   `height: 0.6em` is finally the allocated height; `x_align: START` keeps the
+   old direct-child alignment (Bin centers by default, which would have
+   re-centred the 10em track inside the wider content box).
+3. The fill is untouched (`y_expand: true`, `y_align: FILL`, inline
+   `fillWidthStyle` width, `x_align: START`), so fill height == track height.
+   Render logic, suffixes, countdowns and the S2 threshold classes were not
+   touched at all.
+4. Debug mirrors `_barTrackBoxes` / `_barTracks` added next to `_barFills`
+   (Eval-only, production never reads them); `_rows` entries now also carry
+   `trackBox`/`track`. No new signals, no new sources, `disable()` unchanged
+   (inventory still 7 connects / 7 disconnects).
+5. `stylesheet.css`: the track rule and its values are unchanged
+   (`width: 10em`, `height: 0.6em`, `border-radius: 0.3em`,
+   `rgba(128,128,128,0.25)`); only the two comments were rewritten to state
+   that the height is now real and that the wrapper (not a row padding) is the
+   mechanism. The wrapper carries **no** CSS class — it needs no styling, and a
+   class-less actor keeps the stylesheet surface minimal.
+
+**Measured heights (headless 51.1, `1920x1080` virtual monitor, theme em = 12 px
+— the track's `10em` CSS width measures 120 px):**
+
+| Measure | px | Note |
+|---|---|---|
+| CSS/track theme height (`0.6em`) | **7.2** | the value that used to be a floor |
+| allocated track height (all 3 rows) | **7** | Clutter rounds the actor allocation |
+| fill height (all 3 rows) | **7** | == track height exactly |
+| row **content** height (what a direct-child track got pre-S6) | **17** | = sprint-001's recorded `fillH = trackH = 17` |
+| row actor height | **35** | content 17 + popup-item padding 9 top / 9 bottom |
+| wrapper (`trackBox`) height | **17** | the row stretches the wrapper, not the track |
+
+So the bar is **7 px vs 17 px** before (41 % of the old thickness, 20 % of the
+whole row actor) and it is **strictly less than the row height** in every
+sense. Track and fill are vertically centred in the row (centre y: track/fill
+56.5 / 91.5 / 126.5 == row centres 56.5 / 91.5 / 126.5), so the title, suffix
+and countdown labels sit exactly where they did (the row geometry did not
+change: same 35 px rows, same 364 px popup). All three rows are uniform
+(7/7/7 and 17/17/17). **The plan's acceptance text estimated 8–9 px for
+0.6em; on this theme 0.6em is 7.2 px and the allocation is 7 px** — the
+criterion that matters (≈0.6em and strictly thinner than the row) holds; the
+8–9 px was an estimate, not a measurement, and is recorded here rather than
+"fixed" by inflating the CSS height.
+
+**Verification (headless fresh-process harness `/tmp/opencode/m4-s6/`, final run
+`run-final.log`; inner `s6-output.log` 42 PASS / 0 FAIL; assertion sweep
+`s6-assert.log` `ASSERT-S6-ALL-PASS`; A9 wrapper — isolated `DCONF_PROFILE`
+outside `dbus-run-session`, one profile per shell, real `enabled-extensions` +
+`color-scheme` + the seven extension keys snapshotted and restored
+`UNCHANGED`):**
+
+1. Static: `node --check` OK (`extension.js`, `prefs.js`, `lib/usage.js`);
+   `glib-compile-schemas --strict` OK; comment-aware async-disable grep prints
+   nothing (`SYNC-DISABLE-OK`); inventory `connects=7 disconnects=7` (unchanged
+   from S4/S5); logging inventory still only the two uuid lifecycle lines;
+   `lib/usage.js` still `gi://`- and logging-free; comment-aware theme-colour
+   grep `LITERALS-ONLY-OK`; the S6 wiring grep shows the wrapper, the explicit
+   `y_expand: false`, `y_align: CENTER` and the two new mirrors.
+2. Acceptance geometry (fixture 65/75/95, one loopback GET): table above.
+   Row child types are `[St_Icon (item ornament), St_Label (title), St_Bin
+   (wrapper), St_Label (suffix), St_Label (countdown)]` — the wrapper is the
+   row's child, the track is not. Track width stays `10em` = 120 px and the
+   fill starts at the track's left edge in every row.
+3. S2 payload regression (same run, byte-identical): fills
+   `width: 6.5em/7.5em/9.5em`, suffixes `65% used/75% used/95% used`, classes
+   base / `-fill-warn` / `-fill-crit`; measured fill widths **78 / 90 / 114 px**
+   = exactly 6.5/7.5/9.5 em. Toggle `show-consumption=false` →
+   `3.5em/2.5em/0.5em` + `35% left/25% left/5% left` with **UREQ delta 0** and
+   identical heights; toggling back restores the consumption payload. Second
+   fixture model 30/100/50 → `3em/10em/5em` + normal/crit(100 %)/normal, its
+   toggle-off → `7em/0em/5em` + `70% left/0% left/50% left` with the same
+   threshold classes; rate-limited 5 % (monthly) → `1em/2em/0.5em` + `-crit` +
+   `-status-limited`.
+4. Light/dark: on this St build the shell theme is chosen at **startup**, so a
+   runtime `color-scheme` flip does not re-theme a running shell (the main run
+   still proves the rendered bar colours are scheme-independent: identical
+   theme-node colours and heights in both states). The real pair therefore
+   comes from two extra throwaway shells started with `prefer-light` /
+   `prefer-dark` (`light-probe.sh`, zero network — bars rendered through the
+   seam): light popup background `250,250,251`, dark `54,54,58`; in **both**
+   the track resolves `128,128,128,64`, the fill `53,132,228,255`, the track
+   is 7 px, the fill 7 px, the row 35 px, and the payload is unchanged.
+   Screenshots `s6-popup-light.png` / `s6-popup-dark.png` (+ `-crop.png`).
+5. Visual pair: `s6-popup-thin.png` vs `s6-popup-reconstructed-v030.png`
+   (same virtual monitor, same popup, same fixture model). The reconstruction
+   is honest about its provenance: no v0.3.0 binary exists any more, so the
+   "before" shot sets an inline `height` on the tracks equal to the row content
+   height (17 px, what a direct row child is stretched to) and was verified to
+   reproduce the recorded v0.3.0 geometry (tracks 17/17/17, rows unchanged at
+   35) before the screenshot; the inline style is removed afterwards and the
+   geometry re-measured back to 7/7/7 (`s6-10-restored-thin.json`). The crops
+   (`*-crop.png`) show the difference plainly.
+6. Teardown ×5 with the popup open and the bars rendered through the seam:
+   every post-disable snapshot has `indicatorPresent=false`, actor sweep `[]`
+   (no `opencode-limits-*` actor anywhere — wrapper and track die with the
+   indicator), `timerId`/all settings, menu and hover ids `null`,
+   `client/settings/cancellable=null`; `GetExtensionErrors` → `(@as [],)` each
+   iteration. `TORTURE-FAIL-DELTA=0`, `JS ERROR` count **0**, no CSS-parse or
+   St-warning lines (`bar-track`/`track-box` grep the shell log 0 times).
+7. Regression: `usage`, `keys`, `oauth`, `oauth-manager`, `signin`,
+   `prefs-account` → `ALL PASS` (6/6); `./scripts/pack.sh` → `OK: zip audit
+   passed` (lib/ shipped, nothing from `tests/`); redaction-safe leak scan
+   `LEAKCOUNT patterns=4 hits=0`; dummy literal 0 in the shell log and 0 in the
+   journal since run start; 0 `opencode.ai` strings in the shell log.
+
+**Notes for the following tasks / planner**
+
+1. **Route recorded: the wrapper shipped, the row-padding fallback was not
+   needed** (plan note 2 asks for the record). No CSS value changed, so the
+   S6 knob stays `height: 0.6em` on `.opencode-limits-bar-track` alone.
+2. **Row-height vocabulary for later geometry work:** a menu row actor is
+   35 px but its **content** box (what children are allocated, popup-item
+   padding 9/9 px excluded) is 17 px. Any future "bar vs row" comparison must
+   pick one explicitly; S6 uses both (7 < 17 and 7 < 35).
+3. **For S10:** nothing new to gate — `St.Bin` + `Clutter.ActorAlign` +
+   `y_expand`/`y_align` are 45-safe and already used before S6; no new
+   signals/sources; CSS untouched (literals-only grep still clean). The
+   wrapper is class-less, so no stylesheet-audit or version-gate impact.
+4. **Harness note for the S12 torture:** `St.ThemeNode.get_length()` takes a
+   *single* argument on St 51 (`get_length('width')`); passing the S5-style
+   second argument only emits a JS warning. `get_padding(side)` needs the raw
+   enum ints inside Eval (`top = 0`, `bottom = 2`) because `St` is not a global
+   in the Eval scope.
+5. **Light/dark harness note:** a runtime `org.gnome.desktop.interface
+   color-scheme` flip does not re-theme a *running* headless shell on 51 —
+   light/dark evidence needs a shell started per scheme (S6 does this in
+   `light-probe.sh`). Sprint-001's S5 note about switching the key in-session
+   therefore did not reproduce here; the colours and geometry it asserted are
+   still correct.
+6. **S11 line 5** ("thinner bars visible vs v0.3.0") can use the measured
+   numbers above (7 px vs 17 px) plus the harness pair as its preview; the
+   human check is the live popup after the re-login.
+7. **`CHANGELOG.md`** still has no M4 entries (S2–S6 are user-visible) — same
+   planner/S12 item as S5 note 5; not in the coder's write set.
+8. Harness evidence (`/tmp/opencode/m4-s6/`): `run-final.log`,
+   `s6-output.log` (42 PASS), `s6-assert.log`, `s6-results.txt`,
+   `s6-inventory.txt`, `s6-wiring.txt`, `s6-css.txt`, `s6-logging.txt`,
+   `s6-leakcheck.log`, `pack.log`, `s6-01-ok.json` … `s6-10-restored-thin.json`,
+   `s6-tort-{1..5}-{en,dis}.json`, `s6-errors-{1..5}.txt`,
+   `s6-probe-{light,dark}.json`, `probe-{light,dark}.log`, the four popup
+   screenshots + crops. Scripts stay in `/tmp` (never in `scripts/`).
+
+**Manual checks for the human (real session, after the S11 re-login):** open
+the popup and compare the bars with the pre-sprint look (they are visibly
+thinner, ~7 px, and vertically centred in the rows); confirm the three bars
+still start at the same left edge under the titles and that the suffixes/
+countdowns are on the same line, unchanged; switch the system light/dark
+setting and confirm the bars stay visible in both appearances.
 
 
 

@@ -1,11 +1,15 @@
 /* OpenCode Limits — styles. */
 
-/* Usage-bar track: fixed width behind a usage-bar fill. The height is a
- * floor: menu rows stretch their children to the row height, so the bar is
- * as tall as the row content. Mid-gray with alpha reads as a subtle track on
- * both light and dark shell styles; rgba() literals are the only color form
- * that parses on all of GNOME Shell 45–51 (see S5 feedback: alpha(@theme_*, …)
- * breaks on 51). */
+/* Usage-bar track: fixed width behind a usage-bar fill. `height` is a REAL
+ * height since sprint-004 S6: the track is no longer a direct child of the
+ * menu row (whose ClutterBoxLayout stretches children to the row height —
+ * sprint-001 finding B), but the centered child of an unstyled St.Bin
+ * wrapper (`y_expand: false` + `y_align: CENTER`). So the bar renders at
+ * 0.6em ≈ 7 px instead of the row height, and this rule is the single height
+ * knob. Mid-gray with alpha reads as a subtle track on both light and dark
+ * shell styles; rgba() literals are the only color form that parses on all of
+ * GNOME Shell 45–51 (see sprint-001 S5 feedback: alpha(@theme_*, …) breaks on
+ * 51). */
 .opencode-limits-bar-track {
     width: 10em;
     height: 0.6em;
@@ -13,10 +17,11 @@
     background-color: rgba(128, 128, 128, 0.25);
 }
 
-/* Usage-bar fill; width is set inline from JS (fraction of the track).
- * The fill stretches to the track's height (menu rows stretch their children
- * to the row height anyway). GNOME accent blue: an accent color that stays
- * visible on light and dark styles; never pure white or black. */
+/* Usage-bar fill; width is set inline from JS (fraction of the track). The
+ * fill fills the track's height (`y_expand: true`, `y_align: FILL`), so fill
+ * height always equals track height (progress-bar semantics). GNOME accent
+ * blue: an accent color that stays visible on light and dark styles; never
+ * pure white or black. */
 .opencode-limits-bar-fill {
     border-radius: 0.3em;
     background-color: #3584e4;
