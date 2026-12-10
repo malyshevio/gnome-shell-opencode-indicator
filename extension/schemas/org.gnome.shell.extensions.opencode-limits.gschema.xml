@@ -15,7 +15,22 @@
     <key name="key-auto-detect" type="b">
       <default>true</default>
       <summary>Use API keys auto-detected from a local OpenCode installation when no key is set manually</summary>
-      <description>When enabled, the extension looks for an OpenCode Go API key in a local OpenCode installation (auth.json, the local service, legacy account.json) if no key is set manually. When disabled, only the key entered in Preferences is used.</description>
+      <description>When enabled, the extension looks for an OpenCode Go API key in a local OpenCode installation (auth.json, the local service, legacy account.json) if no key is set manually. When disabled, only the key entered in Preferences and an OpenCode session created by signing in are used.</description>
+    </key>
+    <key name="oauth-access-token" type="s">
+      <default>''</default>
+      <summary>OpenCode OAuth access token</summary>
+      <description>The access token of the OpenCode session created by the sign-in flow. It is stored only in GSettings and is never written to logs or displayed; it is written last on sign-in so a reader never sees a half-updated session.</description>
+    </key>
+    <key name="oauth-refresh-token" type="s">
+      <default>''</default>
+      <summary>OpenCode OAuth refresh token</summary>
+      <description>The refresh token of the OpenCode session created by the sign-in flow. It is stored only in GSettings and is never written to logs or displayed.</description>
+    </key>
+    <key name="oauth-expires-at" type="x">
+      <default>0</default>
+      <summary>OpenCode OAuth access token expiry</summary>
+      <description>Expiry of the OpenCode OAuth access token as epoch seconds (UTC); 0 means no expiry information. The token is refreshed shortly before this time.</description>
     </key>
   </schema>
 </schemalist>

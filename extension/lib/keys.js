@@ -1,20 +1,25 @@
-// API key resolver for OpenCode Go: the priority chain from the sprint-002
-// plan — manual settings key, then (when auto-detect is on) auth.json, the
-// local background service, and the legacy account.json. Every environment
-// access is injected (settings getters, file reads, HTTP), so the module runs
-// under bare `gjs -m` fixture tests as well as inside the shell. Security:
-// the key, the service password and the Authorization header are never echoed
-// — this module contains no output statements of any kind.
+// API key resolver for OpenCode Go: manual settings key, then the extension's
+// own OAuth session, then (when auto-detect is on) auth.json, the local
+// background service, and the legacy account.json. Every environment access is
+// injected (settings getters, credential getter, file reads, HTTP), so the
+// module runs under bare `gjs -m` fixture tests as well as inside the shell.
+// Security: the key, the service password and the Authorization header are
+// never echoed — this module contains no output statements of any kind.
 
 const BASIC_USERNAME = 'opencode';
 
 // Service calls are local and short: a hung service must not stall the chain.
 const DEFAULT_SERVICE_TIMEOUT_MS = 2000;
 
+const UNRECOGNIZED_OAUTH_RESULT =
+    'resolveKey: getOauthCredential returned an unrecognized result';
+
 // Result source tags, in priority order. 'account-json' is the legacy marker
-// (usage.statusHint renders the "legacy key expired" variant for it).
+// (usage.statusHint renders the "legacy key expired" variant for it);
+// 'oauth' marks the extension's own signed-in session.
 export const SOURCES = Object.freeze({
     SETTINGS: 'settings',
+    OAUTH: 'oauth',
     AUTH_JSON: 'auth-json',
     SERVICE: 'service',
     ACCOUNT_JSON: 'account-json',
@@ -24,10 +29,20 @@ export const SOURCES = Object.freeze({
 /**
  * Resolve the API key by priority. Dependencies are all injected:
  * - getSettingsValue(): string — the manual `api-key` GSettings value.
- * - getAutoDetect(): boolean — false disables sources 2-4; missing/throwing/
- *   non-boolean counts as ON (the `key-auto-detect` schema key lands in S5;
- *   its getter must then return undefined while the schema lacks the key,
- *   because a missing-key getter silently yields false in GLib).
+ * - getOauthCredential(): Promise|null — the extension's OAuth session, if any:
+ *     `{key}`                    an access token is available;
+ *     `{error: kind}`            a session exists but cannot be used
+ *                                (`auth-expired` | `network-error`);
+ *     `null`                     there is no session.
+ *   The TokenManager result (`{kind:'ok', token}` | `{kind:'auth-expired'}` |
+ *   `{kind:'network-error'}` | `{kind:'none'}`) is accepted as is, so the
+ *   extension can inject the manager call unchanged. A missing injection
+ *   behaves as `null`, i.e. pre-S5 callers keep the old chain.
+ * - getAutoDetect(): boolean — false disables the auto-detected file sources
+ *   (3–5) only; the OAuth session is an explicit user action and is never
+ *   gated by it. Missing/throwing/non-boolean counts as ON (the getter must
+ *   return undefined while the schema lacks the key, because a missing-key
+ *   getter silently yields false in GLib).
  * - dataDir / stateDir: XDG dirs (GLib.get_user_data_dir() /
  *   GLib.get_user_state_dir() in the extension; fixture dirs in tests).
  * - readFile(path): string | null — the single file-IO seam (returns the file
@@ -37,12 +52,16 @@ export const SOURCES = Object.freeze({
  *   HTTP seam for the local service (S3's UsageClient.fetchJson).
  * - timeoutMs: service request timeout (default 2 s).
  * - cancellable: forwarded to fetchJson when given.
- * Returns {key, source} or {key: null, source: 'none'}. Never throws on
- * missing/malformed files, bad responses or transport failures — those just
- * fall through to the next source; only missing injections throw.
+ * Returns {key, source}, or {key: null, source: 'oauth', errorKind} when the
+ * OAuth session exists but cannot be used (the chain stops there: falling
+ * through would silently switch identity to a local installation's key),
+ * or {key: null, source: 'none'}. Never throws on missing/malformed files,
+ * bad responses or transport failures — those just fall through to the next
+ * source; only missing injections and an unrecognized credential result throw.
  */
 export async function resolveKey({
     getSettingsValue,
+    getOauthCredential,
     getAutoDetect,
     dataDir,
     stateDir,
@@ -56,6 +75,16 @@ export async function resolveKey({
     if (manual !== null)
         return {key: manual, source: SOURCES.SETTINGS};
 
+    // 2. OAuth session (explicit "Sign in with OpenCode"). Resolved before the
+    // auto-detect gate: the toggle governs the local-installation file sources
+    // below, not a session the user created on purpose.
+    const oauth = await readOauthCredential(getOauthCredential);
+    if (oauth !== null) {
+        return oauth.error !== undefined
+            ? {key: null, source: SOURCES.OAUTH, errorKind: oauth.error}
+            : {key: oauth.key, source: SOURCES.OAUTH};
+    }
+
     if (!autoDetectEnabled(getAutoDetect))
         return {key: null, source: SOURCES.NONE};
 
@@ -64,19 +93,19 @@ export async function resolveKey({
     if (typeof fetchJson !== 'function')
         throw new Error('resolveKey: fetchJson seam is required');
 
-    // 2. auth.json -> "opencode-go".key
+    // 3. auth.json -> "opencode-go".key
     const authKey = readAuthJsonKey(readFile, dataDir);
     if (authKey !== null)
         return {key: authKey, source: SOURCES.AUTH_JSON};
 
-    // 3. Local service: service.json -> GET <url>/api/credential (Basic auth).
+    // 4. Local service: service.json -> GET <url>/api/credential (Basic auth).
     const serviceKey = await readServiceKey(
         readFile, stateDir, fetchJson, timeoutMs ?? DEFAULT_SERVICE_TIMEOUT_MS,
         cancellable);
     if (serviceKey !== null)
         return {key: serviceKey, source: SOURCES.SERVICE};
 
-    // 4. Legacy account.json (last resort; known stale).
+    // 5. Legacy account.json (last resort; known stale).
     const accountKey = readAccountJsonKey(readFile, dataDir);
     if (accountKey !== null)
         return {key: accountKey, source: SOURCES.ACCOUNT_JSON};
@@ -93,6 +122,50 @@ function readSettingsKey(getSettingsValue) {
     } catch {
         return null;
     }
+}
+
+// The OAuth credential getter is async (it may refresh the session first).
+// `null` means "no session" and lets the chain continue. A throwing getter is
+// treated as "no session" too: TokenManager never throws, and a broken seam
+// must not take every fallback source down with it.
+async function readOauthCredential(getOauthCredential) {
+    if (typeof getOauthCredential !== 'function')
+        return null;
+    let value;
+    try {
+        value = await getOauthCredential();
+    } catch {
+        return null;
+    }
+    return normalizeOauthCredential(value);
+}
+
+// Normalize the two accepted shapes into {key} | {error} | null:
+// - the resolver contract {key} | {error: kind} | null/undefined;
+// - the TokenManager result the extension injects unchanged:
+//   {kind:'ok', token} | {kind:'auth-expired'} | {kind:'network-error'} |
+//   {kind:'none'}.
+// Anything else (and an empty key) is a programming error, like a missing
+// seam — the resolver never turns an unusable session into a silent fallback.
+function normalizeOauthCredential(value) {
+    if (value === null || value === undefined)
+        return null;
+    if (typeof value !== 'object' || Array.isArray(value))
+        throw new Error(UNRECOGNIZED_OAUTH_RESULT);
+
+    if (value.kind === 'ok')
+        return isNonEmptyString(value.token) ? {key: value.token} : null;
+    if (value.kind === 'auth-expired' || value.kind === 'network-error')
+        return {error: value.kind};
+    if (value.kind === 'none')
+        return null;
+
+    if ('key' in value)
+        return isNonEmptyString(value.key) ? {key: value.key} : null;
+    if (isNonEmptyString(value.error))
+        return {error: value.error};
+
+    throw new Error(UNRECOGNIZED_OAUTH_RESULT);
 }
 
 // Only an explicit boolean false turns auto-detect off; a missing schema key
@@ -184,6 +257,10 @@ function parseJsonFile(readFile, path) {
 
 function nonEmptyString(value) {
     return typeof value === 'string' && value !== '' ? value : null;
+}
+
+function isNonEmptyString(value) {
+    return typeof value === 'string' && value !== '';
 }
 
 // The service record is machine-local; the Basic header (service password)

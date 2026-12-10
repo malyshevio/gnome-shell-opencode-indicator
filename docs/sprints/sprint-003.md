@@ -816,11 +816,11 @@ the flow headless; the real browser run is S7).
 
 **Acceptance criteria:**
 
-- [ ] `glib-compile-schemas --strict` exits 0 and all three new keys read
+- [x] `glib-compile-schemas --strict` exits 0 and all three new keys read
       back their defaults via `gsettings` (`''`, `''`, `0`).
-- [ ] `gjs -m tests/keys-test.js` exits 0 `ALL PASS` — all sprint-002
+- [x] `gjs -m tests/keys-test.js` exits 0 `ALL PASS` — all sprint-002
       assertions still green **plus** every new bullet.
-- [ ] `keys.js` remains zero-logging and `gi://`-free (greps).
+- [x] `keys.js` remains zero-logging and `gi://`-free (greps).
 
 **Verification (runnable):**
 
@@ -1832,4 +1832,106 @@ lifetime, headless browser launch) stay unverified until S7 either way.
 - No prefs/schema edits were made, so nothing else could have regressed; the
   packaging audit auto-covered `lib/signin.js` as the plan predicted.
 
+### S5 — Schema keys + resolver OAuth source (2026-12-10)
 
+**Status: done.** Three files changed: `extension/schemas/…gschema.xml` (three
+new keys), `extension/lib/keys.js` (`SOURCES.OAUTH` + step 2 + credential
+normalizer), `tests/keys-test.js` (+26 assertions). **`extension/lib/oauth.js`
+was not touched**: per the S9 preamble's touch-up boundary, S9 owns
+`makeGsettingsTokenStore` (S9 note 5) — nothing in this task needed it.
+
+**Schema** (`glib-compile-schemas --strict` exit 0):
+
+| Key | Type | Default | Notes |
+|---|---|---|---|
+| `oauth-access-token` | `s` | `''` | summary/description say "stored only in GSettings, never written to logs", and that it is written last on sign-in |
+| `oauth-refresh-token` | `s` | `''` | same secret wording |
+| `oauth-expires-at` | `x` (int64) | `0` | epoch seconds, `0` = no expiry info |
+
+No `oauth-client-id` (constant `OAUTH_CLIENT_ID` stays in `lib/oauth.js`); no
+existing key renamed. `key-auto-detect`'s description gained "…and an OpenCode
+session created by signing in", because the toggle no longer governs the whole
+chain.
+
+**Resolver** (`resolveKey`), exact semantics as implemented:
+
+1. `api-key` settings value → `{key, source:'settings'}` (unchanged, and the
+   credential getter is not even called — asserted).
+2. **OAuth session** → `{key, source:'oauth'}`; on a session error →
+   `{key:null, source:'oauth', errorKind}` and **stop** (never fall through —
+   design decision 3). This step runs **before** the `key-auto-detect` gate, so
+   the toggle cannot disable it; it also runs before the `readFile`/`fetchJson`
+   required-seam checks, so a resolved session performs zero file reads and zero
+   requests (asserted with the existing counting seams).
+3. `key-auto-detect === false` → `{key:null, source:'none'}` (unchanged; the
+   gate now covers sources 3–5 only).
+4–6. auth.json → local service → legacy account.json → none (unchanged).
+
+`getOauthCredential` is optional; **missing** → treated as `null` (pre-S5
+callers keep the old chain, existing 39 assertions untouched). `null` →
+continue. A **throwing** getter also behaves as `null` (TokenManager never
+throws; a broken seam must not take every fallback down).
+
+**One compatibility decision worth the planner's eye (inside keys.js, no
+scope expansion).** The S5 contract specifies `{key}` | `{error: kind}` | `null`,
+while S6 note 2 plans to inject `TokenManager.getValidAccessToken()` **unchanged**
+(`{kind:'ok', token}` | `{kind:'auth-expired'}` | `{kind:'network-error'}` |
+`{kind:'none'}`). Passing the manager result to a `{key}`-only consumer would
+have silently landed in the auto-detect chain (the dangerous direction). The
+normalizer therefore accepts **both** shapes, so S6 can inject the manager call
+exactly as planned; both are tested. Deliberate small behaviours, all documented
+in the file: `{key:''}` = signed out (chain continues, same convention as
+`api-key`); an unrecognized non-null result **throws** (programming error, like
+a missing seam) rather than silently falling back.
+
+**For S6 (integration note, not a change here):** `_refresh()` destructures
+`{key, source}`; with a session error `key` is `null`, so S6 must test
+`errorKind` **before** the existing `key === null` → `_renderError('none', …)`
+branch, or the new state silently renders as the generic `none` row instead of
+`Sign-in expired or invalid`.
+
+**Tests** (`tests/keys-test.js`, now 65 assertions = 39 pre-existing + 26 new,
+`gjs -m`, `ALL PASS`). New cases: `sources-oauth-tag`; oauth beats auth-json /
+service / account-json with zero file reads and zero fetches; the settings key
+beats oauth with the getter untouched; oauth works with `key-auto-detect=false`
+and no file reads; `auth-expired` / `network-error` propagate with `errorKind`
+and a zero-read/zero-fetch proof (also with auto-detect off); `null`, missing
+injection and a throwing getter all reproduce the pre-existing chain;
+TokenManager shapes (`ok`/`none`/`auth-expired`/`network-error`) map as above;
+`{key:''}` falls through; an unrecognized result throws. Fixtures are dummy
+literals only; no key/token value is printed (the existing source+keylen printer
+is unchanged).
+
+**Verification (repo root, 2026-12-10):**
+
+```text
+$ glib-compile-schemas --strict extension/schemas/        → exit 0 (SCHEMA-OK)
+$ gsettings round-trip (dconf snapshot/restore wrapper)    → defaults ''/''/int64 0;
+    strings set/get/reset OK on both secret keys;
+    oauth-expires-at: 1893456000 → int64 1893456000,
+    9223372036854775807 → int64 9223372036854775807, -1, 0 all exact;
+    reset → defaults; wrapper restored dconf (all three keys unset again)
+$ gjs -m tests/keys-test.js            → exit 0, 65 × PASS, ALL PASS
+$ gjs -m tests/usage-test.js           → ALL PASS (44)
+$ gjs -m tests/oauth-test.js           → ALL PASS (67)
+$ gjs -m tests/oauth-manager-test.js   → ALL PASS (87)
+$ gjs -m tests/signin-test.js          → ALL PASS (97)
+$ grep -nE "console\.|\.log\(|print\(|gi://" extension/lib/keys.js → no match (PURE-OK)
+$ ./scripts/pack.sh                    → "OK: zip audit passed"; zip has
+                                         the schema XML + all five lib/*.js,
+                                         nothing from tests/
+```
+
+`tests/client-live-test.js` was **not** run (live traffic; no S5 budget line).
+**Zero `opencode.ai` traffic in this task** — every case uses file fixtures or
+stub seams; the loopback/`opencode.ai` URLs never appear in a request path here.
+
+**Notes / surprises (none blocking):**
+
+- `gsettings get` prints the int64 key as `int64 0` (not `uint64 0`) — the
+  sprint's verification comment allowed both; the schema type is `x` as planned.
+- The schema's compiled file is regenerated by `pack.sh` each run and stays
+  gitignored, as before.
+- Nothing connects `changed::oauth-*` yet (S6) and `extension.js` does not pass
+  `getOauthCredential` yet, so step 2 is inert in the shipped shell until S6 —
+  no behavioural change can regress M2 today.

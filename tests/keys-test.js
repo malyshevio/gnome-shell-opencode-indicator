@@ -9,7 +9,7 @@
 
 import GLib from 'gi://GLib';
 
-import {resolveKey} from '../extension/lib/keys.js';
+import {resolveKey, SOURCES} from '../extension/lib/keys.js';
 import {statusHint} from '../extension/lib/usage.js';
 
 // Fixture root next to this test file (import.meta.url is a file:// URI).
@@ -113,6 +113,19 @@ function stubFetch({status = 200, bodyText = '', error = false, checkBasic = fal
     return fn;
 }
 
+// OAuth credential seam: async (as the real getter is), records call count,
+// and throws when given an Error (a broken seam). Dummy literals only.
+function stubOauth(result) {
+    const fn = async () => {
+        fn.calls += 1;
+        if (result instanceof Error)
+            throw result;
+        return result;
+    };
+    fn.calls = 0;
+    return fn;
+}
+
 // Resolve against a fixture tree under tests/fixtures/keys/<fixture>/.
 function resolveIn(fixture, {
     settings = '',
@@ -120,10 +133,12 @@ function resolveIn(fixture, {
     fetchJson,
     readFile,
     timeoutMs,
+    oauth,
 } = {}) {
     return resolveKey({
         getSettingsValue: typeof settings === 'function' ? settings : () => settings,
         getAutoDetect: typeof autoDetect === 'function' ? autoDetect : () => autoDetect,
+        getOauthCredential: oauth,
         dataDir: `${FIXTURES}/${fixture}/data`,
         stateDir: `${FIXTURES}/${fixture}/state`,
         fetchJson: fetchJson ?? stubFetch(),
@@ -270,6 +285,106 @@ async function runFixtures() {
                 throw new Error('no such key');
             },
         }), 'auth-json', 'fixture-key-authjson');
+
+    // --- OAuth session source (sprint-003 S5) ---------------------------
+
+    // The resolver tags an OAuth session with this source.
+    check('sources-oauth-tag', SOURCES.OAUTH, 'oauth');
+
+    // An OAuth session wins over every auto-detected source: no file read and
+    // no request happens after step 2.
+    const readOauth = countingReadFile();
+    const fetchOauth = stubFetch({bodyText: CREDENTIALS_5});
+    const oauthGetter = stubOauth({key: 'fixture-key-oauth'});
+    checkKey('oauth-beats-auth-json',
+        await resolveIn('full', {
+            fetchJson: fetchOauth, readFile: readOauth, oauth: oauthGetter,
+        }), 'oauth', 'fixture-key-oauth');
+    check('oauth-beats-auth-json-no-reads', readOauth.calls.length, 0);
+    check('oauth-beats-auth-json-no-fetches', fetchOauth.calls.length, 0);
+    check('oauth-getter-called-once', oauthGetter.calls, 1);
+
+    const fetchOauth2 = stubFetch({bodyText: CREDENTIALS_5});
+    checkKey('oauth-beats-service-and-account',
+        await resolveIn('no-auth', {
+            fetchJson: fetchOauth2, oauth: stubOauth({key: 'fixture-key-oauth'}),
+        }), 'oauth', 'fixture-key-oauth');
+    check('oauth-beats-service-no-fetches', fetchOauth2.calls.length, 0);
+
+    // The explicit settings key stays above the session, and the credential
+    // getter is not even consulted then.
+    const oauthBelowSettings = stubOauth({key: 'fixture-key-oauth'});
+    checkKey('settings-beats-oauth',
+        await resolveIn('full', {settings: 'fixture-key-settings', oauth: oauthBelowSettings}),
+        'settings', 'fixture-key-settings');
+    check('settings-beats-oauth-getter-untouched', oauthBelowSettings.calls, 0);
+
+    // key-auto-detect gates the file chain only — never the OAuth session,
+    // which is an explicit user action (design decision 3).
+    const readOauthOff = countingReadFile();
+    checkKey('oauth-ignores-autodetect-off',
+        await resolveIn('full', {
+            autoDetect: false, readFile: readOauthOff,
+            oauth: stubOauth({key: 'fixture-key-oauth'}),
+        }), 'oauth', 'fixture-key-oauth');
+    check('oauth-autodetect-off-no-file-reads', readOauthOff.calls.length, 0);
+
+    // A session that cannot refresh is reported, never skipped — falling
+    // through would switch identity to a local installation's key.
+    const readExpired = countingReadFile();
+    const fetchExpired = stubFetch({bodyText: CREDENTIALS_5});
+    check('oauth-auth-expired-propagates',
+        await resolveIn('full', {
+            fetchJson: fetchExpired, readFile: readExpired,
+            oauth: stubOauth({error: 'auth-expired'}),
+        }), {key: null, source: 'oauth', errorKind: 'auth-expired'});
+    check('oauth-auth-expired-no-reads', readExpired.calls.length, 0);
+    check('oauth-auth-expired-no-fetches', fetchExpired.calls.length, 0);
+
+    check('oauth-network-error-propagates',
+        await resolveIn('full', {oauth: stubOauth({error: 'network-error'})}),
+        {key: null, source: 'oauth', errorKind: 'network-error'});
+    check('oauth-error-propagates-with-autodetect-off',
+        await resolveIn('full', {autoDetect: false, oauth: stubOauth({error: 'network-error'})}),
+        {key: null, source: 'oauth', errorKind: 'network-error'});
+
+    // No session (null / missing injection / broken seam): the pre-existing
+    // chain behaves exactly as before S5.
+    checkKey('oauth-null-chain-unchanged',
+        await resolveIn('full', {oauth: stubOauth(null)}),
+        'auth-json', 'fixture-key-authjson');
+    checkKey('oauth-null-autodetect-off',
+        await resolveIn('full', {autoDetect: false, oauth: stubOauth(null)}),
+        'none', null);
+    checkKey('oauth-missing-injection-chain-unchanged',
+        await resolveIn('full'), 'auth-json', 'fixture-key-authjson');
+    checkKey('oauth-getter-throws-chain-unchanged',
+        await resolveIn('full', {oauth: stubOauth(new Error('broken seam'))}),
+        'auth-json', 'fixture-key-authjson');
+
+    // TokenManager.getValidAccessToken() results are accepted unchanged, so
+    // the extension can inject the manager call directly (S6 plan).
+    checkKey('oauth-manager-ok',
+        await resolveIn('full', {oauth: stubOauth({kind: 'ok', token: 'fixture-key-oauth'})}),
+        'oauth', 'fixture-key-oauth');
+    checkKey('oauth-manager-none',
+        await resolveIn('full', {oauth: stubOauth({kind: 'none'})}),
+        'auth-json', 'fixture-key-authjson');
+    check('oauth-manager-auth-expired',
+        await resolveIn('full', {oauth: stubOauth({kind: 'auth-expired'})}),
+        {key: null, source: 'oauth', errorKind: 'auth-expired'});
+    check('oauth-manager-network-error',
+        await resolveIn('full', {oauth: stubOauth({kind: 'network-error'})}),
+        {key: null, source: 'oauth', errorKind: 'network-error'});
+
+    // An empty credential is "signed out" (same convention as `api-key`).
+    checkKey('oauth-empty-key-chain-unchanged',
+        await resolveIn('full', {oauth: stubOauth({key: ''})}),
+        'auth-json', 'fixture-key-authjson');
+
+    // Unrecognized results are programming errors, like missing seams.
+    await checkThrows('oauth-unrecognized-result-throws', () =>
+        resolveIn('full', {oauth: stubOauth({kind: 'surprise'})}));
 
     // Missing injections are programming errors, not environment state.
     await checkThrows('missing-readFile-throws', () =>
