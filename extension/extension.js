@@ -37,6 +37,15 @@ const STATUS_LABELS = {
     'bad-payload': 'Unexpected server response',
 };
 
+// Popup-open refreshes are throttled to at most one per minute: opening the
+// menu must never turn into a polling loop, and AGENTS sets one minute as the
+// hard floor for any request cadence.
+const REFRESH_THROTTLE_MS = 60000;
+
+// The schema's range starts at 60, but the networking floor is a code
+// invariant too: a value from a stale/edited schema must not poll faster.
+const MIN_POLL_INTERVAL = 60;
+
 // GLib-backed readFile seam for the key resolver: file text or null.
 function readTextFile(path) {
     try {
@@ -76,6 +85,13 @@ export default class OpenCodeLimitsExtension extends Extension {
         this._statusRow = null;
         this._statusPrimary = null;
         this._statusHint = null;
+        this._pollInterval = 0;
+        this._timerId = null;
+        this._settingsChangedId = null;
+        this._apiKeyChangedId = null;
+        this._autoDetectChangedId = null;
+        this._menuOpenId = null;
+        this._inFlight = false;
 
         this._indicator = new PanelMenu.Button(0.0, 'OpenCode Limits', false);
         this._indicator.add_child(new St.Icon({
@@ -124,6 +140,23 @@ export default class OpenCodeLimitsExtension extends Extension {
 
         Main.panel.addToStatusArea(this.uuid, this._indicator);
 
+        // Poll timer + live settings wiring. The timer callback refreshes and
+        // keeps running; a settings edit re-arms it (no double sources).
+        this._armTimer();
+        this._settingsChangedId = this._settings.connect(
+            'changed::polling-interval', () => this._armTimer());
+        this._apiKeyChangedId = this._settings.connect(
+            'changed::api-key', () => this._refresh().catch(() => {}));
+        this._autoDetectChangedId = this._settings.connect(
+            'changed::key-auto-detect', () => this._refresh().catch(() => {}));
+
+        // Opening the popup refreshes, throttled to one request per minute.
+        this._menuOpenId = this._indicator.menu.connect(
+            'open-state-changed', (menu, open) => {
+                if (open)
+                    this._maybeRefresh();
+            });
+
         // Fire-and-forget first refresh: an unexpected rejection must render
         // the network state, never become an unhandled rejection.
         this._refresh().catch(() => this._renderError('network-error', 'none'));
@@ -135,6 +168,28 @@ export default class OpenCodeLimitsExtension extends Extension {
         // must stay synchronous: async disable() throws on Shell 51
         const log = this.getLogger ? this.getLogger() : console;
 
+        // Remove the timer first: no new fetch may start during teardown.
+        this._clearTimer();
+
+        if (this._settings) {
+            if (this._settingsChangedId !== null)
+                this._settings.disconnect(this._settingsChangedId);
+            if (this._apiKeyChangedId !== null)
+                this._settings.disconnect(this._apiKeyChangedId);
+            if (this._autoDetectChangedId !== null)
+                this._settings.disconnect(this._autoDetectChangedId);
+            this._settings = null;
+        }
+        this._settingsChangedId = null;
+        this._apiKeyChangedId = null;
+        this._autoDetectChangedId = null;
+
+        // The menu handler would die with the menu, but disconnect explicitly
+        // while the emitter is alive (EGO: every connect has a disconnect).
+        if (this._indicator && this._menuOpenId !== null)
+            this._indicator.menu.disconnect(this._menuOpenId);
+        this._menuOpenId = null;
+
         if (this._cancellable) {
             this._cancellable.cancel();
             this._cancellable = null;
@@ -144,7 +199,8 @@ export default class OpenCodeLimitsExtension extends Extension {
             this._client = null;
         }
 
-        this._settings = null;
+        this._inFlight = false;
+        this._pollInterval = 0;
         this._rows = [];
         this._lastModel = null;
         this._lastFetchAt = 0;
@@ -162,44 +218,86 @@ export default class OpenCodeLimitsExtension extends Extension {
         log.log(`${this.uuid}: disabled`);
     }
 
+    // (Re)arm the poll timer from the clamped polling-interval setting. Every
+    // call removes the previous source first, so re-arming cannot leak.
+    _armTimer() {
+        this._clearTimer();
+        if (!this._settings || !this._indicator)
+            return;
+        const interval = Math.max(
+            MIN_POLL_INTERVAL, this._settings.get_int('polling-interval'));
+        this._pollInterval = interval;
+        this._indicator._pollInterval = interval;
+        this._timerId = GLib.timeout_add_seconds(
+            GLib.PRIORITY_DEFAULT, interval, () => {
+                this._refresh().catch(() => {});
+                return GLib.SOURCE_CONTINUE;
+            });
+    }
+
+    _clearTimer() {
+        if (this._timerId !== null) {
+            GLib.source_remove(this._timerId);
+            this._timerId = null;
+        }
+    }
+
+    // Refresh-on-open with a one-minute throttle; a running fetch always wins.
+    _maybeRefresh() {
+        if (this._inFlight)
+            return;
+        if (Date.now() - this._lastFetchAt < REFRESH_THROTTLE_MS)
+            return;
+        this._refresh().catch(() => {});
+    }
+
     // Resolve the key, fetch, render. The indicator captured at entry is the
     // liveness token: disable() nulls it, and every await re-checks it before
-    // touching actors or fields.
+    // touching actors or fields. The in-flight flag makes concurrent callers
+    // (timer + popup open + settings edit) share one request.
     async _refresh() {
         const ind = this._indicator;
         const client = this._client;
         const cancellable = this._cancellable;
-        if (!ind || !client || !this._settings)
+        if (!ind || !client || !this._settings || this._inFlight)
             return;
+        this._inFlight = true;
         const settings = this._settings;
 
-        const {key, source} = await resolveKey({
-            getSettingsValue: () => settings.get_string('api-key'),
-            getAutoDetect: () => autoDetectEnabled(settings),
-            dataDir: GLib.get_user_data_dir(),
-            stateDir: GLib.get_user_state_dir(),
-            readFile: readTextFile,
-            fetchJson: (url, opts) => client.fetchJson(url, opts),
-            cancellable,
-        });
-        if (this._indicator !== ind)
-            return;
+        try {
+            const {key, source} = await resolveKey({
+                getSettingsValue: () => settings.get_string('api-key'),
+                getAutoDetect: () => autoDetectEnabled(settings),
+                dataDir: GLib.get_user_data_dir(),
+                stateDir: GLib.get_user_state_dir(),
+                readFile: readTextFile,
+                fetchJson: (url, opts) => client.fetchJson(url, opts),
+                cancellable,
+            });
+            if (this._indicator !== ind)
+                return;
 
-        if (key === null) {
-            this._renderError('none', source);
-            return;
+            if (key === null) {
+                this._renderError('none', source);
+                return;
+            }
+
+            const result = await client.fetchUsage(key, cancellable);
+            if (this._indicator !== ind || result.kind === 'cancelled')
+                return;
+
+            this._fetchCount += 1;
+            this._lastFetchAt = Date.now();
+            if (result.kind === 'ok')
+                this._renderUsage(result.usage, source);
+            else
+                this._renderError(result.kind, source, result.httpStatus);
+        } finally {
+            // A late continuation from a previous enable() lifetime must not
+            // clear the current lifetime's flag.
+            if (this._indicator === ind)
+                this._inFlight = false;
         }
-
-        const result = await client.fetchUsage(key, cancellable);
-        if (this._indicator !== ind || result.kind === 'cancelled')
-            return;
-
-        this._fetchCount += 1;
-        this._lastFetchAt = Date.now();
-        if (result.kind === 'ok')
-            this._renderUsage(result.usage, source);
-        else
-            this._renderError(result.kind, source, result.httpStatus);
     }
 
     // Render a parsed usage model: remaining fraction per bar (percent is
@@ -301,5 +399,6 @@ export default class OpenCodeLimitsExtension extends Extension {
         ind._lastFetchAt = this._lastFetchAt;
         ind._fetchCount = this._fetchCount;
         ind._state = this._state;
+        ind._pollInterval = this._pollInterval;
     }
 }

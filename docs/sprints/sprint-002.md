@@ -757,19 +757,19 @@ Screenshots for the `auth-expired` and `none` states into
 
 **Acceptance criteria:**
 
-- [ ] After enable, Eval shows `ind._pollInterval === 300` (with default
+- [x] After enable, Eval shows `ind._pollInterval === 300` (with default
       settings) and `ind._fetchCount >= 1`; `gsettings … set …
       polling-interval 120` while enabled → Eval shows `_pollInterval === 120`
       within one refresh (re-armed).
-- [ ] Timer fires: with `polling-interval 60`, waiting ~70 s in the harness
+- [x] Timer fires: with `polling-interval 60`, waiting ~70 s in the harness
       → `ind._fetchCount >= 2` and `_lastFetchAt` advanced past the enable
       time. (One 60 s-interval live test only — politeness.)
-- [ ] Refresh-on-open throttle: Eval-verified both directions — open the
+- [x] Refresh-on-open throttle: Eval-verified both directions — open the
       menu within 60 s of the last fetch → `_fetchCount` unchanged; set
       `ind._lastFetchAt = Date.now() - 61000` via Eval, open the menu →
       `_fetchCount` +1. Also: opening twice quickly never runs two requests
       concurrently (`_inFlight` guard observable as `_fetchCount` +1 only).
-- [ ] Clean disable: after `disable()`, the S8-style leak sweep shows
+- [x] Clean disable: after `disable()`, the S8-style leak sweep shows
       `stateObj._indicator === null`; the source-pairing grep
       (`timeout_add`/`source_remove`/`connect` inventory) shows every
       created source/signal has a removal; enable→disable ×5 with the timer
@@ -1366,6 +1366,124 @@ Log watching throughout (real session, read-only):
   engine then reports "malformed Unicode character escape sequence"). Build
   escaped JSON with `String.fromCharCode(92)` — `/tmp/opencode/s5/eval-*.js`
   and `unwrap.py` are reusable.
-- S6: _pending_
+- S6: done. Poll timer + refresh-on-open (60 s throttle + in-flight guard) +
+  full synchronous teardown in `extension/extension.js` (only file touched).
+  **Code:** (1) constants `REFRESH_THROTTLE_MS = 60000` and
+  `MIN_POLL_INTERVAL = 60`; enable() initializes `_pollInterval`,
+  `_timerId = null`, the three settings-handler ids, `_menuOpenId`,
+  `_inFlight = false`. (2) `_armTimer()` removes the old source first, reads
+  `Math.max(60, settings.get_int('polling-interval'))`, mirrors the clamped
+  value as `this._pollInterval` + `ind._pollInterval`, and arms
+  `GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, interval, () => {
+  this._refresh().catch(() => {}); return GLib.SOURCE_CONTINUE; })`.
+  (3) signals: `changed::polling-interval` → `_armTimer()`; `changed::api-key`
+  and `changed::key-auto-detect` → one `_refresh()` (user-driven, gated only
+  by the in-flight guard per plan note 2); menu `open-state-changed` (open) →
+  `_maybeRefresh()` which skips when `_inFlight` or
+  `Date.now() - this._lastFetchAt < 60000`. (4) `_refresh()` now sets
+  `_inFlight = true` before its first await, clears it in a `finally` only
+  when the captured indicator is still current (a late continuation from a
+  previous enable lifetime cannot clear the new one's flag); everything else
+  keeps the S4 liveness-token pattern. (5) `disable()` (still synchronous)
+  order: `_clearTimer()` (source_remove + null) → disconnect the three
+  settings handlers (null ids) → disconnect the menu handler while the
+  emitter is alive (null id) → `cancellable.cancel()` + null →
+  `client.destroy()` + null → reset `_inFlight`/`_pollInterval`/rows/state →
+  `indicator.destroy()` + null. Every id field is `null` after disable.
+  **Verification (throwaway headless fresh-process harness,
+  `/tmp/opencode/s6/`, final green run `run-final.log`; user session
+  untouched; the earlier run had only harness-assertion spacing fixes,
+  never a code change):**
+  (1) Static/inventory: `node --check` EXT-SYNTAX-OK,
+  `glib-compile-schemas --strict` SCHEMA-OK, `gsettings range` → `60 3600`,
+  code clamp present (`Math.max(60, …)`); source/signal inventory
+  (`s6-inventory.txt`) pairs 4 × `connect` with 4 × `disconnect` and
+  `timeout_add_seconds` with `source_remove`;
+  `SYNC-DISABLE-OK` (comment-aware grep), `Gtk|Adw|vertical` 0.
+  (2) Timer API probe under bare gjs (`s6-timer-api.log`): ticks at 1 s,
+  `source_remove(id)` → true, `TIMER-API-OK`.
+  (3) Regressions: `tests/usage-test.js` ALL PASS, `tests/keys-test.js`
+  ALL PASS, `keys-test --live` → `source=auth-json keylen=51` ALL PASS
+  (`client-live-test.js` not re-run: live suite, `lib/` untouched; the
+  client's `fetchUsage` path was exercised end-to-end against the loopback
+  fixture instead).
+  (4) Default-settings enable (one live `/usage` request, auto-detect):
+  `_pollInterval = ind._pollInterval = 300`, `fetchCount 1`,
+  `state {kind:"ok", source:"auth-json"}`, fills
+  `10em/5em/2.5em`, `timerId` armed (`s6-initial.json`).
+  (5) Re-arm while enabled: 60 → `_pollInterval 60` (source id 3144),
+  120 → `_pollInterval 120` (id 3343), 60 → id 3770 — different ids each
+  time, no accumulation (`s6-arm-60a/120/60b.json`).
+  (6) Timer firing (`polling-interval 60`, **loopback fixture only**):
+  fetch 2 (settings-change refresh, dummy key, source `settings`, fills
+  `9em/8em/7em`, suffixes `90/80/70% left`) → timer tick at **elapsed 60 s**
+  → fetch 3; `_lastFetchAt` 1796898125455 → 1796898184272 (+58.8 s);
+  `ind._fetchCount` mirror 3; fixture log `REQ=1..` corroborates
+  (`s6-fetch2.json`, `s6-timer-fired.json`, `s6-fixture.log`).
+  (7) Refresh-on-open: open within the throttle → fetchCount unchanged (3);
+  rewind `stateObj._lastFetchAt = Date.now() - 61000` (S4 note b: the
+  throttle reads the extension field; `ind._lastFetchAt` is only the mirror)
+  → open → +1 (4). In-flight: two concurrent `_refresh()` calls → exactly
+  +1 (5); two concurrent `_maybeRefresh()` calls (open path) after another
+  rewind → exactly +1 (6); fixture requests == fetchCount − 1 live
+  (`s6-open-throttled/refetch.json`, `s6-guard.json`,
+  `s6-guard-maybe.json`).
+  (8) Teardown torture, timer armed: enable→disable ×5 (with
+  `api-key=''`, `key-auto-detect=false` so enables make no network calls),
+  after **every** toggle `indicatorPresent=false`, `timerId=null`,
+  `settingsChangedId/apiKeyChangedId/autoDetectChangedId/menuOpenId=null`,
+  `client/cancellable/settings=null`, `inFlight=false`,
+  `GetExtensionErrors (@as [],)` (`s6-tort-{1..5}-{en,dis}.json`,
+  `s6-errors-{1..5}.txt`); shell log `JS ERROR` count 0; 12
+  `opencode-limits` lines = enable/disable pairs + phases.
+  (9) Hygiene: redaction-safe leak count `patterns=4 hits=0`;
+  `dummy-key-s6-timer` 0 in the shell log and 0 in the since-start journal;
+  settings restored (`api-key` empty, `key-auto-detect=true`,
+  `polling-interval=300`).
+  (10) Packaging: `./scripts/pack.sh` → `OK: zip audit passed`; plain
+  `gnome-extensions pack extension/` still exits 0 (zip without `lib/`, the
+  M2-accepted behaviour; `s6-plainpack.log`).
+  **Politeness:** 2 live `/usage` requests total across the two S6 harness
+  runs (initial default-settings fetch; the 60 s timer test and every
+  throttle/guard request went to a `127.0.0.1` fixture — strictly better
+  than the allowed one live 70 s test). **Notes for the planner (nothing
+  blocking):** (a) the throttle reads `this._lastFetchAt` on the extension
+  (S4 note b) and the Eval rewind sets that field on `stateObj` directly
+  (then mirrors it), rather than `ind._lastFetchAt` as the S6 acceptance
+  bullet literally says — the mirror is only a copy, so rewinding it would
+  not affect the throttle; recorded here for the verdict wording.
+  (b) Settings-change refreshes bypass the 60 s throttle on purpose (plan
+  note 2 says "still gate with the same in-flight guard"): editing the key
+  in prefs takes effect immediately unless a fetch is already running; the
+  60 s floor remains for the open/burst paths. (c) `_inFlight` is the
+  guard for *all* callers, including a direct `_refresh()` (the plan's
+  "trigger `_refresh()` twice" test therefore passes at the source).
+  (d) Delay/interval changes never trigger a fetch, only a re-arm (plan
+  note 2); the timer's `SOURCE_CONTINUE` callback keeps one source per
+  lifetime, replaced on every re-arm. (e) After the torture loop the
+  extension is left disabled and the final settings are restored; the
+  "fetch counter frozen after disable" runtime check is deliberately left to
+  S8 (runtime source enumeration is not observable via Eval — S8 note 1(d));
+  the S6 evidence is `_timerId=null` plus the pairing inventory.
+  (f) A sixth fixture request appears after the guard phase: setting
+  `api-key: dummy → ''` in the torture setup fires
+  `changed::api-key` while auto-detect is still on, so the resolver grabs the
+  real `auth.json` key and hits the loopback fixture once more (in-memory
+  only, zero `opencode.ai` traffic, leak count 0) — the intended
+  settings-change behaviour, just worth knowing for S8 counting.
+  (g) dconf is shared with the real session (the extension is enabled there),
+  so the settings-based phases would also have poked the user's shell
+  one-shot (not directly observable: no journal lines are emitted for
+  refreshes): the dummy-key step should have produced a live 401 there, and
+  the restore step a normal live fetch — no loops, and the harness restores
+  `api-key`/`key-auto-detect`/`polling-interval` at exit (`api-key` empty,
+  true, 300). S8 should expect those two one-shots if it runs the same
+  harness; the throwaway-shell counts here are unaffected (the in-process
+  extension object is separate).
+  **Manual checks for the human (real session):** open the popup twice
+  quickly (one refresh, second throttled), change "Polling interval" in
+  prefs (timer re-arms without a fetch), and disable/enable from
+  Extensions (no errors, no stray timer). Harness cannot click the panel,
+  so those click-level checks stay manual.
 - S7: _pending_
 - S8: _pending_
