@@ -746,14 +746,14 @@ traffic).
 
 **Acceptance criteria:**
 
-- [ ] `gjs -m tests/signin-test.js` exits 0, `ALL PASS`, including the
+- [x] `gjs -m tests/signin-test.js` exits 0, `ALL PASS`, including the
       wait-duration assertion (5/5/10 s), the deadline case, and the cancel
       teardown case (zero polls and zero pending timers after each
       resolution).
-- [ ] No `Soup.Server`/listener exists in `signin.js` (grep for
+- [x] No `Soup.Server`/listener exists in `signin.js` (grep for
       `Soup.Server` in production files prints nothing) — the only sockets
       are the S3/S4 test fixtures.
-- [ ] Zero logging statements in `signin.js` (grep).
+- [x] Zero logging statements in `signin.js` (grep).
 
 **Verification (runnable):**
 
@@ -1470,5 +1470,154 @@ are unchanged, and the suite's syntax was checked out-of-tree in S2). Zero
   (libsoup 3 / GJS 1.90.2). Held messages whose client request timed out are
   dropped without answering (the connection is already gone); the suite exits
   cleanly.
+
+### S4 — `lib/signin.js`: device-flow sign-in (2026-12-10)
+
+**Status: done.** Two new files and nothing else: `extension/lib/signin.js`
+(`SignInFlow`, 286 lines incl. comments) and `tests/signin-test.js` (97
+assertions, `gjs -m`, three consecutive green runs). `prefs.js`,
+`extension.js`, the schema and the existing `lib/` modules are untouched — the
+S4 brief is the flow module only.
+
+**Surface (as planned):**
+
+- Constructor seams: `postJson`, `openUrl`, `nowSec`, `setTimer`/`clearTimer`,
+  `deviceCodeEndpoint`, `deviceTokenEndpoint`, `onWaiting` (+ `timeoutMs`;
+  see below). Defaults are the production values, so prefs only has to inject
+  `postJson` + `onWaiting`: the default `openUrl` is
+  `Gio.AppInfo.launch_default_for_uri`, the default timers are one-shot
+  `GLib.timeout_add_seconds`.
+- `run()` → `{kind:'ok', tokens}` | `{kind:'error', error}` |
+  `{kind:'timeout'}` | `{kind:'cancelled'}` (it never rejects for protocol
+  failures). Sequence: `buildDeviceCodeRequest` → POST → `parseDeviceCodeResponse`
+  → `openUrl(verificationUriComplete)` → `onWaiting({verificationUriComplete,
+  userCode, launchFailed})` → poll via `buildDevicePollRequest` /
+  `classifyTokenResponse` / `nextPollStep`.
+- `cancel()` → stops the pending poll timer, cancels the flow's
+  `Gio.Cancellable` (created per run, passed to every POST), lets `run()`
+  resolve `cancelled`. Every exit path runs one `_teardown()` (timer removed,
+  wait resolver dropped, cancellable cancelled, `_running = false`).
+
+**Decisions worth the planner's eye** (inside the brief, none expanded):
+
+1. `timeoutMs` (default 15000) is the only seam added beyond the plan's list:
+   every device-code/poll POST carries an explicit per-request timeout (AGENTS
+   networking rule; same rationale as S3's token timeout), and it makes a
+   hanging endpoint testable instead of waiting out libsoup's 30 s.
+2. **The first poll also goes through `nextPollStep`** (as a synthetic
+   `{kind:'pending'}` answer) instead of a raw `setTimer(intervalSec)`, so the
+   deadline rule covers the first wait too. Consequence: a device code whose
+   `expires_in` is shorter than one `interval` now fails `timeout` with **zero
+   polls** instead of sleeping past its own deadline (`deadline-short-ttl-*`
+   cases). The plan only pinned the later waits; this closes the same hole one
+   step earlier.
+3. Wait durations: the happy path's fake-timer schedule is **5, 5, 5, 10** (one
+   interval before the first poll, then the state machine's waits) and the
+   **gaps between polls** are 5, 5, 10 — the plan's wording. Both are asserted
+   (`happy-waits`, `happy-poll-gaps`), as is the slow_down interval persisting
+   into the last wait.
+4. `openUrl` is attempted *before* `onWaiting` so the payload reports an
+   accurate `launchFailed` (a launch attempt is milliseconds). A synchronous
+   throw and a rejected promise both count as a failed launch; polling
+   continues and a later ok poll still resolves `ok` (`open-url-failure-*`).
+   This is the prefs "manual approval" row of the Context table.
+5. `cancel()` is a no-op unless `run()` is in progress (so a prefs close after
+   the flow finished is harmless and the same instance can run again later);
+   `run()` rejects a concurrent second call. No public state beyond that.
+6. Result values stay short machine codes (`invalid_grant`, `expired_token`,
+   `invalid_response`, `http-<status>`, `network-error`); the poll deadline's
+   `expired` maps to `{kind:'timeout'}`. No body text, `error_description` or
+   credential is ever echoed — asserted in three case groups, and the module
+   has zero output statements.
+7. `signin.js` imports `Gio` + `GLib` (default browser launch + timer) and the
+   protocol helpers from `./oauth.js`. It imports no `Soup` and starts no
+   listener — checked by grep **and** by the suite reading its own module
+   source (`purity-signin-no-listener`, `purity-signin-no-server-hooks`).
+
+**Tests** (`tests/signin-test.js`, 97 × `PASS`, `ALL PASS`): loopback
+`Soup.Server` fixtures for device/code and device/token (scripted per request,
+`pause()`-held answers for the in-flight-cancel case), fake clock + fake timer
+queue (no real interval sleeps), recorded `openUrl`/`onWaiting`/`postJson` opts,
+and one driver that fires each scheduled interval and yields to the loopback
+round trip. Case groups:
+
+- `happy-*` — pending, pending, slow_down, ok: 1 device-code POST + 4 polls;
+  exact request bodies (device code `{client_id, supports_org_scope}`, polls
+  `{grant_type: urn:…:device_code, device_code, client_id}`), JSON content
+  type, descriptive UA, every request carrying cancellable + timeout;
+  `openUrl` receives the **resolved absolute** URI for the fixture's
+  server-relative `verification_uri_complete`; one `onWaiting` payload with
+  `userCode` + `launchFailed:false`; tokens
+  `{accessToken, refreshToken, expiresAt: start+25+3600}`.
+- `open-url-failure-*` — `openUrl` throws: `launchFailed:true` delivered, the
+  URI is still reported, polling continues and resolves `ok`.
+- `device-code-{http-500,error-body,missing-user-code}-*` — `http-500`,
+  `invalid_client`, `invalid_response`: no poll, no timer, no browser, no
+  `onWaiting`, no credential/description echo.
+- `device-code-transport-*` — connection refused → `network-error`, zero
+  fixture requests.
+- `poll-{invalid-grant,expired-token}-*` — terminal error after exactly one
+  poll, no further polls 40 ms later, no echo.
+- `deadline-*` — `expires_in: 2, interval: 1`, always pending → `timeout`,
+  waits `[1,1]`, **elapsed exactly 2 s** (never past the deadline), 2 polls;
+  and `expires_in: 2, interval: 5` → `timeout` with **0 polls** (decision 2).
+- `cancel-wait-*` — cancel while the second interval is pending: `cancelled`,
+  1 poll, timer queue empty, `_timerId` null, `_running` false, `cancel()`
+  idempotent, no poll afterwards.
+- `cancel-inflight-*` — cancel while a poll answer is held by the fixture:
+  `cancelled`, the flow's `Gio.Cancellable` is cancelled, the held message is
+  never answered (the request was in flight when cancel landed), timer queue
+  empty, no further polls.
+- `purity-signin-*` — module source: no logging, no `Soup`, no
+  handler/listen/pause hooks.
+
+**Verification (repo root, 2026-12-10):**
+
+```text
+$ gjs -m tests/signin-test.js              → exit 0, 97 × PASS, ALL PASS
+                                             (3 consecutive runs, identical)
+$ gjs -m tests/oauth-test.js               → ALL PASS (67)
+$ gjs -m tests/oauth-manager-test.js       → ALL PASS (87)
+$ gjs -m tests/usage-test.js               → ALL PASS
+$ gjs -m tests/keys-test.js                → ALL PASS
+$ node --check extension/lib/signin.js     → exit 0
+$ node --check tests/signin-test.js        → exit 0
+$ grep -nE "console\.|\.log\(|print\(" extension/lib/signin.js → no match
+$ grep -n "Soup" extension/lib/signin.js   → no match
+$ ./scripts/pack.sh                        → "OK: zip audit passed"; zip has
+                                              lib/{client,keys,oauth,signin,usage}.js,
+                                              nothing from tests/
+```
+
+**Zero `opencode.ai` traffic:** every case injects loopback endpoints (or
+`127.0.0.1:1` for the transport case) and the suite always injects `openUrl`;
+the only `opencode.ai` strings in the test file are expected-value assertions
+for the resolved verification URI, never request URLs.
+
+**Scope question for the sprint planner (not implemented — no silent scope
+expansion).** The Context describes the prefs "OpenCode account" UI (state row,
+`Sign in with OpenCode…` / `Sign out`, the four exact subtitle/hint strings,
+`Waiting for browser…` vs `Waiting for approval…`) and fixes the flow host as
+the prefs process, but **no task in S1–S8 owns it**: S5 is schema + resolver,
+S6 is shell wiring, and S7 assumes the button already exists. Unassigned
+pieces: (a) the prefs group + exact strings, (b) persisting `run()`'s `tokens`
+into the three GSettings keys (access token written last), (c) wiring
+`TokenManager.revokeAndWipe()` to the Sign out button, (d) calling
+`cancel()` when the prefs window closes. S4 shipped only the flow module as
+briefed; the estimate/ordering decision is yours, and risks 6/7 (prefs process
+lifetime, headless browser launch) stay unverified until S7 either way.
+
+**Notes / surprises (none blocking):**
+
+- The suite reads `flow._cancellable` / `flow._timerId` / `flow._running` for
+  its teardown and abort proofs — private-field reads are test-only, the
+  production surface is `run()` + `cancel()`.
+- GJS exits 0 on the cancelled-mid-POST case with a `paused` fixture message
+  still held; the suite drops it explicitly (answering a dead connection is
+  pointless) — same libsoup behaviour S3 recorded.
+- `tests/client-live-test.js` was **not** run (live traffic, no S4 budget
+  line); it does not import `signin.js`.
+- No prefs/schema edits were made, so nothing else could have regressed; the
+  packaging audit auto-covered `lib/signin.js` as the plan predicted.
 
 
