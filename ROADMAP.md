@@ -94,7 +94,17 @@ pasted key, the sign-in flow alone gets all three bars working; refresh keeps
 it working after `expires`; revocation/logout leaves no tokens on disk; no
 token material in logs.
 
-### M4 — Polish: UX and resilience — ⏭️ next
+### M4 — Polish: UX and resilience
+
+**User requirements (2026-12-10, decisions recorded):**
+
+- **Bar mode toggle** in prefs: bars show **consumption** by default (fill =
+  percent used, suffix like `30% used`), switchable to the current remaining
+  view (`70% left`); applies to bars and suffixes live.
+- **Threshold colors**: bar fill turns **yellow at ≥70% consumed** and
+  **red at ≥90% consumed** (and always red when `status: rate-limited`);
+  between thresholds the normal accent color. (The `ok`/`limited` status
+  classes stay for their existing role.) — ⏭️ next
 
 - Indicator icon reflects the tightest limit (e.g. turns warning-colored when
   `rate-limited`); tooltips.
