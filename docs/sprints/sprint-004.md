@@ -714,11 +714,11 @@ if the audit finds something), the task's audit table in "Coder feedback".
 
 **Acceptance criteria:**
 
-- [ ] The audit table exists in "Coder feedback", one row per API family,
+- [x] The audit table exists in "Coder feedback", one row per API family,
       each marked 45-safe / gated / not-used.
-- [ ] Zero version gates needed, **or** each needed gate is implemented and
+- [x] Zero version gates needed, **or** each needed gate is implemented and
       its ≥ 48 branch is covered by a source self-check.
-- [ ] Grep proves no theme-color functions and no protocol-specific calls
+- [x] Grep proves no theme-color functions and no protocol-specific calls
       (record the exact greps + output).
 
 **Verification (runnable):**
@@ -2220,3 +2220,265 @@ snapshotted and restored `UNCHANGED`):**
    stay in `/tmp` (never in `scripts/`).
 
 **Blockers:** none.
+
+### S10 — GNOME 45–51 compat pass + Wayland/X11 audit (2026-12-11)
+
+**Status: done — one real 45–49 breakage found and fixed (the audit's only code
+change).** Files touched: `extension/extension.js` (one call site + its comment)
+and this file. No schema / prefs / `lib/` / tests / CSS change. Zero live
+`opencode.ai` traffic (the harness used the loopback fixture only, `UREQ=8`,
+`grep -c 'opencode\.ai' shell.log` = 0). No re-login was spent: the change lives
+in `extension.js` (ESM cache), so the real session still runs the pre-M4 JS —
+S11's mandatory re-login covers it; the harness's five enable/disable cycles
+prove the new file loads in a fresh shell process.
+
+**Environment (measured, 2026-12-11):** GNOME Shell **51.2** (the sprint text
+says 51.1 — minor drift), gjs **1.90.2**, GLib **2.90.2**, real session
+`XDG_SESSION_TYPE=wayland` (Solus). Evidence base for the table:
+
+- shell JS extracted from the installed build
+  (`gresource extract /usr/lib64/gnome-shell/libshell-51.so …`, 163 files) —
+  cited as **`51.2`** with `file:line`;
+- upstream tags **45.0**/48.0/49.0/50.0 of `js/ui/{popupMenu,panelMenu,panel,
+  layout,environment,screenshot,overviewControls,shellEntry,brightness,
+  bluetooth}.js` and `js/{extensions/extension,extensions/sharedInternals,
+  misc/animationUtils}.js` (github.com/GNOME/gnome-shell mirror) — cited as
+  `45.0` etc.;
+- gjs `modules/core/overrides/GLib.js` + `Gio.js` at tags 1.76.2 … 1.90.0 and
+  `NEWS`; libadwaita `NEWS`; GLib GIR/typelib; Clutter-51.gir; MDN BCD.
+
+## The one finding: `GLib.timeout_add_once` does not exist on GNOME 45–49
+
+S4's tooltip delay used `GLib.timeout_add_once`. The C function
+`g_timeout_add_once()` exists since GLib 2.74 but is `introspectable="0"` in the
+GIR, and **gjs only exposed it in gjs 1.88**: gjs 1.88.0 `NEWS` — *"GLib
+.idle_add_once(), GLib.timeout_add_once(), and GLib.timeout_add_seconds_once()
+are now introspectable"*; `modules/core/overrides/GLib.js` contains the
+override from tag 1.88.0 only (absent in 1.76.2, 1.78.0, 1.80.0, 1.82.0, 1.84.0,
+1.86.0), and the GLib 2.90 typelib on this machine has no such symbol
+(`strings /usr/lib64/girepository-1.0/GLib-2.0.typelib | grep -c timeout_add_once`
+= 0). On GNOME 45–49 the hover handler would have thrown
+`TypeError: GLib.timeout_add_once is not a function` (tooltip dead, JS ERROR in
+the journal). **S4 note 2 ("the tooltip adds no >45 API") was wrong**: the 2.74
+annotation is the GLib floor, not the gjs floor. Research §2's
+"50 | `GLib.timeout_add_once()`" row was right — it describes gjs
+introspection, not GLib availability.
+
+Fix — one call site, one file, behaviour identical (same source id for
+`source_remove`, still one-shot, still observable via `find_source_by_id`):
+
+```diff
+-        this._tooltipTimeoutId = GLib.timeout_add_once(
++        this._tooltipTimeoutId = GLib.timeout_add(
+             GLib.PRIORITY_DEFAULT, this._tooltipDelayMs, () => {
+                 this._tooltipTimeoutId = null;
+                 this._showTooltip();
++                return GLib.SOURCE_REMOVE;
+             });
+```
+
+Simulated 45–49 proof (the running gjs with the 1.88 override removed):
+
+```
+with override: function
+after delete: undefined
+old code path -> TypeError: GLib.timeout_add_once is not a function
+timeout_add still: function
+```
+
+`timeout_add` + `SOURCE_REMOVE` is exactly what GNOME Shell 45's own `Tooltip`
+does (`45.0 js/ui/screenshot.js:75`). **No other code change was needed** (see
+the table: every other API is 45–51-safe, not-used, or guarded).
+
+## Audit table (one row per API family)
+
+Legend: **45–51** = valid on every supported shell as used here; **45–51\*** =
+valid with a capability check; **not-used** = the 48/49/51 change cannot reach
+us (no call site); **fixed** = was broken, now replaced.
+
+| # | API family (as used) | Where | Verdict | Evidence |
+|---|---|---|---|---|
+| 1 | ESM: `gi://Clutter/Gio/GLib/St`, `resource:///org/gnome/shell/ui/{main,panelMenu,popupMenu}.js`, default-export class extends `Extension`, `this.getSettings()`, `this.openPreferences()` | `extension.js` | **45–51** | research §1; `45.0 js/extensions/sharedInternals.js:91` `getSettings`, `45.0 js/extensions/extension.js:26` `openPreferences`; 51.2 identical |
+| 2 | `this.getLogger()` | `extension.js:140,336` | **45–51\*** guarded by `this.getLogger ? … : console` | 45.0 `sharedInternals.js` has no `getLogger`; 48.0:117 has it; `console` exists since gjs 1.69.2 (`NEWS`) |
+| 3 | `new PanelMenu.Button(0.0, name, false)`, `Main.panel.addToStatusArea(uuid, ind)`, `ind.add_child(icon)` | `extension.js:196-201,270` | **45–51** | `_init(menuAlignment, nameText, dontCreateMenu)` identical at 45.0:100 / 48.0:96 / 49.0:96 / 50.0:96 / 51.2:96; `addToStatusArea(role, indicator, position, box)` at 45.0:935 / 48.0:937 / 49.0:726 / 50.0:712 / 51.2:730; `Main.panel` export 45.0:60 / 51.2:60 |
+| 4 | `new PopupMenu.PopupBaseMenuItem({reactive: false})` + `add_child` + `.visible` + `add_style_class_name` | `extension.js:219,932,944` | **45–51** | params parsed at 45.0 `popupMenu.js:80-87` (`reactive/activate/hover/style_class/can_focus`), same set on 51.2; the ornament icon is the first child in **both** (45.0:98, 51.2:112) and nothing indexes children by position (S6 recorded the child list) |
+| 5 | `menu.addMenuItem(item[, position])`, `menu.addAction(title, cb)`, `menu.isOpen`, `menu.connect('open-state-changed')` | `extension.js:259,268,319,512` | **45–51** | `addMenuItem(menuItem, position)` with the same index branch at 45.0:718 and 51.2:860; `addAction(title, callback, icon)` 45.0 / 51.2:695; `isOpen` field and the signal emitted in both |
+| 6 | `menu.open()` / `menu.close()` | — | **not-used** (0 call sites) | 45.0 `open(animate)`/`close(animate)` vs 51.2 `open(params={})`/`close(_params)`; the 51 params-object change cannot reach us, and the no-arg close is portable anyway (research §2) |
+| 7 | `St.Bin` + `x_expand/y_expand/x_align/y_align` + `set_child` + `Clutter.ActorAlign.{START,CENTER,FILL}` | `extension.js:235-251` | **45–51** | `x_align/y_align: Clutter.ActorAlign.*` and `new St.Bin` used throughout 45.0 `popupMenu.js`; `Clutter-51.gir` ActorAlign members `fill/start/center`; same on 51.2 |
+| 8 | St `vertical:` vs `orientation:` | — | **not-used** (no `St.BoxLayout` constructed) | 45.0 uses `vertical: true` (`popupMenu.js:507`), 51.2 uses `orientation: Clutter.Orientation.VERTICAL` (`popupMenu.js:632`) — shell-internal only |
+| 9 | `St.Label` + `clutter_text.line_wrap = true` + CSS `max-width` + `x_align: START` | `extension.js:946-954` | **45–51** | `this.clutter_text.line_wrap = true` in 45.0 `shellEntry.js:177` and 51.2 `shellEntry.js:175`; `line_wrap: true` ctor form in 45.0 `bluetooth.js`; `max-width` is stock stylesheet CSS (S5 measured it) |
+| 10 | `St.Icon({icon_name, style_class})`, `set_style_class_name` | `extension.js:197-200,874` | **45–51** | `St.Icon` with both props in 45.0 `popupMenu.js` (`arrowIcon`, ornament) and 51.2 |
+| 11 | `St.Settings.get().enable_animations` | `extension.js:496` | **45–51** | 45.0 `misc/animationUtils.js:81`, `ui/overviewControls.js:436`; 51.2 `animationUtils.js:88`, `overviewControls.js:435` |
+| 12 | `Clutter.Actor.prototype.ease` (shell-provided), `remove_all_transitions()`, `Clutter.AnimationMode.EASE_OUT_QUAD` | `extension.js:568-598` | **45–51** | `environment.js` installs the prototype method at 45.0:296 and 51.2:351; shell uses it (45.0 `screenshot.js:91`); `clutter_actor_remove_all_transitions` is a Clutter C method (`Clutter-51.gir:6539`) |
+| 13 | `get_transformed_extents()` (Graphene.Rect), `get_preferred_width/height`, `set_position`, `Main.layoutManager.primaryMonitor` clamp | `extension.js:608-628` | **45–51** | identical pattern in 45.0 `screenshot.js:79-95`; `primaryMonitor` in `layout.js` 45.0:206/412 and 51.2:202 |
+| 14 | `notify::hover` / `actor.hover` | `extension.js:294-296` | **45–51** | shell's own Tooltip: 45.0 `screenshot.js:63`, 51.2 `screenshot.js:82`; also `pageIndicators.js`, `dash.js` on 51.2 |
+| 15 | `Main.layoutManager.uiGroup` | `extension.js:280` | **45–51** | `layout.js: this.uiGroup = new UiActor(...)` 45.0:223, 51.2:218; `main.js` re-export in both |
+| 16 | `GLib.timeout_add(priority, ms, cb)`, `timeout_add_seconds(priority, s, cb)`, `source_remove`, `SOURCE_REMOVE`, `PRIORITY_DEFAULT` | `extension.js:453,474,519,529`; `lib/client.js:148-161`; `lib/signin.js:383-390` | **45–51** | 45.0 `main.js:980` `timeout_add_seconds(GLib.PRIORITY_DEFAULT, …)` and `screenshot.js:75` `timeout_add(GLib.PRIORITY_DEFAULT, 300, …)`; 51.2 `extensionSystem.js:81`, `endSessionDialog.js:546`, … |
+| 17 | `GLib.timeout_add_once` | was `extension.js:515` | **fixed** (was GNOME 50+/gjs 1.88+) | gjs 1.88.0 `NEWS` ("now introspectable"); absent from `overrides/GLib.js` in 1.76.2/1.78.0/1.80.0/1.82.0/1.84.0/1.86.0; GLib typelib has no symbol (GIR `introspectable="0"`, `version="2.74"`); simulated removal → `TypeError` |
+| 18 | `Gio._promisify(Soup.Session.prototype, 'send_and_read_async', 'send_and_read_finish')` | `lib/client.js:16` | **45–51** | gjs `NEWS` 1.53.92; present in gjs 1.76.2 `overrides/Gio.js:427` |
+| 19 | Soup 3: `gi://Soup?version=3.0`, `Soup.Session({timeout})`, `Message.new`, `request_headers.append`, `set_request_body_from_bytes`, `send_and_read_async/finish`, `status_code`, `abort()` | `lib/client.js` | **45–51** | research §4 (shell runs Soup 3 since GNOME 43); runtime on 51.2: Soup 3.8; the **unpinned** `gi://Soup` warns "2 versions available", so the pin is required and correct |
+| 20 | `Gio.Cancellable` (`cancel/is_cancelled/connect`), `Gio.IOErrorEnum.CANCELLED`, `e.matches(...)` | `lib/client.js`, `lib/signin.js`, `extension.js` | **45–51** | GLib 2.22/2.32-era Gio API; used by shell 45 and 51 |
+| 21 | `GLib.get_user_data_dir`, `get_user_state_dir` (2.72), `file_get_contents`, `GLib.Bytes` | `extension.js:91,696-697`; `lib/client.js:130` | **45–51** | GLib GIR `version="2.72"`; GNOME 45 shipped GLib 2.78.0 (2023-09-08) |
+| 22 | `TextEncoder` / `TextDecoder` | `extension.js:92`; `lib/client.js:130,158` | **45–51** | gjs `NEWS` 1.69.2 ("now available") |
+| 23 | `Intl.DateTimeFormat(undefined, {dateStyle, timeStyle})` | `extension.js:550-553` | **45–51** | MDN BCD `Intl/DateTimeFormat.json` → `options_dateStyle_parameter.firefox = 79`; gjs 1.76 uses `mozjs-102` (`meson.build:131`) |
+| 24 | GSettings: `getSettings()`, `settings_schema.has_key`, typed get/set, `bind`, `changed::*` | `extension.js`, `prefs.js`, `lib/oauth.js` | **45–51** | Gio.Settings (`has_key` since GLib 2.40); same calls in shell 45/51 |
+| 25 | Prefs: `ExtensionPreferences.fillPreferencesWindow`; `Adw.PreferencesPage/PreferencesGroup/ActionRow/SwitchRow/SpinRow/PasswordEntryRow`; `Gtk.Button/Adjustment/Align`, `add_css_class`, `window.add(page)`, `close-request` | `prefs.js` | **45–51** | libadwaita `NEWS`: `AdwPasswordEntryRow` in **1.2.0**, `AdwSpinRow` in **1.4.0**; GNOME 45 ships libadwaita 1.4 (`Adw.ButtonRow` = 1.6 deliberately avoided, `prefs.js:43`); GTK4 stable |
+| 26 | `Gio.AppInfo.launch_default_for_uri` (prefs process only) | `lib/signin.js:377` | **45–51** | Gio API since GLib 2.0; the 2.80 GioUnix split does not move `AppInfo` |
+| 27 | async `disable()` | — | **not-used** (must stay synchronous on 51) | comment-aware grep prints nothing (`SYNC-DISABLE-OK`) |
+| 28 | `Config.PACKAGE_VERSION` gates | — | **0 shipped** | `grep -rn "Config\.\|PACKAGE_VERSION"` → `NO-CONFIG`; the one >45 API was made portable instead of gated, so there is no ≥48 branch to self-check |
+
+**Verdict:** 27 rows 45–51 / guarded / not-used, 1 row fixed (row 17). **Zero
+version gates needed, and none added** (no dead code): the only real gap was
+replaced by the portable `timeout_add` + `SOURCE_REMOVE`, which is also what
+the shell itself does on 45.
+
+## Grep results (exact output)
+
+```
+$ grep -nE "alpha\(@theme|-st-accent-color|st-(transparentize|mix|darken)\(" \
+    extension/stylesheet.css extension/extension.js extension/lib/*.js
+extension/stylesheet.css:11: * GNOME Shell 45–51 (see sprint-001 S5 feedback: alpha(@theme_*, …) breaks on
+extension/stylesheet.css:31: * alpha(@theme_*, …) fails to parse on GNOME 51). */
+# comment-aware form (S3 note 4's rule) -> no output
+$ … | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(/\*|\*)'
+LITERALS-ONLY-OK
+
+$ grep -nE "vertical[[:space:]]*:|Meta\.Rectangle|global\.display\." extension/extension.js extension/lib/*.js
+PORTABLE-OK                      (no output)
+
+$ grep -nE "makeProxyWrapper|PopupAnimation|St\.ButtonMask|ClickAction|BoxPointer" extension/*.js extension/lib/*.js
+                                 (no output)
+
+$ grep -nE "menu\.(open|close|toggle)\(" extension/extension.js extension/lib/*.js
+NO-MENU-CALLS
+
+$ grep -nE "Config\.|PACKAGE_VERSION" extension/*.js extension/lib/*.js
+NO-CONFIG
+
+$ grep -nE "^import (Gtk|Adw)|gi://(Gtk|Adw)" extension/extension.js extension/lib/*.js
+NO-GTK-ADW-IN-SHELL
+
+$ grep -nE "gi://(St|Clutter|Shell|Meta)|/ui/(main|panel|popupMenu)" extension/prefs.js
+NO-SHELL-IN-PREFS
+
+$ grep -n 'shell-version' extension/metadata.json
+5:  "shell-version": ["45", "46", "47", "48", "49", "50", "51"],
+
+$ grep -rnE "Meta\.|X11|is_wayland|Clutter\.Backend|get_x11|wayland" extension/*.js extension/lib/*.js
+NO-PROTOCOL-API                  (no output)
+
+$ grep -nE 'async[[:space:]]+disable' extension/extension.js | grep -vE '^[0-9]+:[[:space:]]*//'
+                                 (no output) -> SYNC-DISABLE-OK
+```
+
+The only deprecated-name matches in the whole extension tree are the two guarded
+`getLogger` lines:
+
+```
+extension/extension.js:140:        const log = this.getLogger ? this.getLogger() : console;
+extension/extension.js:336:        const log = this.getLogger ? this.getLogger() : console;
+```
+
+**CSS parse-safety:** every colour in `stylesheet.css` (non-comment lines) is a
+pinned literal — `rgba(128,128,128,0.25)`, `#3584e4` ×2, `#c01c28` ×4,
+`#c88800` ×2, `rgba(0,0,0,0.8)`, `#ffffff`, `rgba(128,128,128,1)`. No
+`alpha(@theme_…)`, no `-st-accent-color`, no `st-*()` outside the two comments.
+(The S5-C `-st-accent-color` upgrade stays closed as won't-fix per decision 4.)
+
+## Wayland / X11 record — and GNOME 45–47
+
+- **Wayland:** the real session here is Wayland (`XDG_SESSION_TYPE=wayland`),
+  and the 51.2 live pass in this task ran headless-Wayland
+  (`--headless --no-x11 --wayland --virtual-monitor 1920x1080`). The code
+  touches no display-protocol API: no `Meta.*`, no `global.display`, no
+  backend/`is_wayland`/X11 call (`NO-PROTOCOL-API`); the only display-adjacent
+  APIs are `Main.layoutManager.uiGroup`/`primaryMonitor` and Clutter actors,
+  which are backend-agnostic.
+- **X11:** **audit-verified only, live-unverified.** GNOME 50 removed X11
+  sessions (research §2/§6), so a GNOME 51.2 machine has no X11 session to run;
+  the audit found nothing protocol-specific to break.
+- **GNOME 45–47:** also **audit-verified only, live-unverified** on this machine
+  (the upstream 45.0 sources plus the version floors in the table are the
+  evidence). With row 17 fixed there is no known unguarded >45 API left.
+- **51 is live-verified** (this task's harness, plus the S2–S9 harnesses);
+  **46, 48, 49, 50** are covered by the adjacent-tag source comparisons in the
+  table (48.0/49.0/50.0 checked for the constructor/signature rows) and by the
+  fact that no API involved changed in its call form.
+- **Version gates:** none shipped and none needed — see row 28.
+
+## Verification
+
+```
+node --check extension/extension.js prefs.js lib/*.js   -> OK (7 files)
+glib-compile-schemas --strict extension/schemas/       -> SCHEMA-OK
+gjs -m tests/{usage,keys,oauth,oauth-manager,signin,prefs-account}-test.js
+                                                       -> ALL PASS (6/6)
+./scripts/pack.sh                                      -> OK: zip audit passed
+   (5 required entries present, nothing unexpected); the packed extension.js
+   md5 equals the working tree's (4b1aef9b56d6e1fc11bea020c8993d74), so the
+   fixed file ships; the single textual "timeout_add_once" in the zip is the
+   explanatory comment, not a call.
+```
+
+Harness smoke on 51.2 (fresh headless shell process, A9 wrapper: isolated
+`DCONF_PROFILE` set outside `dbus-run-session`, real
+`enabled-extensions` + extension keys + `enable-animations` snapshotted and
+restored): `/tmp/opencode/m4-s10/run.log` — **118 PASS / 0 FAIL**,
+`HARNESS-FAILS=0`, `TORTURE-FAIL-DELTA=0`, `JS ERROR count 0`, `UREQ=8`
+(loopback only), 0 `opencode.ai` strings, real dconf **UNCHANGED**,
+`pack.sh` green inside the run. The run is the S4 tooltip harness copied to
+`m4-s10` with its static wiring grep updated (`timeout_add_once` →
+`timeout_add|SOURCE_REMOVE`); the tooltip-specific assertions all pass against
+the fixed code:
+
+```
+PASS B2 hover schedules the 300 ms one-shot (2668)
+PASS B2 tooltip still hidden before the delay (false)
+PASS B2 tooltip visible after the delay (true)
+PASS B2 one-shot consumed (no pending source) (null)
+PASS B2 text prefix is the pinned decision-5 string (true)
+PASS B2 absolute suffix equals Eval-side Intl output (true)
+  tooltip-text: Tightest limit — Weekly: 95% used · resets in 21d 4h · Jan 1, 2027, 5:00 AM
+PASS C menu-open hides the tooltip (false) / PASS C tooltip shown again (true)
+PASS D error tooltip text is 'Network error' (Network error)
+PASS E gate on: fade starts transparent (0) / gate off: opacity 255 immediately (255)
+PASS iter 1..5 pending tooltip one-shot armed (…) / pending tooltip source gone (find_source_by_id)
+PASS iter 1..5 GetExtensionErrors empty
+```
+
+**Live-traffic ledger: 0 live operations** (all S1–S10 traffic stays on the
+fixture; the real session's own 5-min poll is product traffic and was not
+touched). Tests: `client-live-test.js` deliberately not run (live suite;
+zero-traffic rule).
+
+## Notes for the following tasks / planner
+
+1. **Research correction to fold in (research §2 and S4 note 2):**
+   `GLib.timeout_add_once` is a **gjs 1.88+ (GNOME 50+) API**, because
+   `g_timeout_add_once()` (GLib 2.74) is non-introspectable and gjs only gained
+   the override in 1.88. The research row "50 | `GLib.timeout_add_once()`" is
+   about gjs introspection, not the GLib version. A future task must not
+   re-introduce it on the "GLib 2.78 ≥ 2.74" argument. (Research/planning docs
+   are planner-owned; S4's entry is left as the historical record and corrected
+   here.)
+2. **Version drift (cosmetic, not fixed):** the sprint text says GNOME 51.1;
+   this machine is 51.2 / gjs 1.90.2 / GLib 2.90.2. `scripts/pack.sh`'s warning
+   text still hardcodes "gnome-extensions 51.1" — left untouched (outside S10's
+   scope).
+3. **X11 and GNOME 45–47 stay audit-verified / live-unverified** (sprint risk 1
+   stands). A user report from those environments is the only missing evidence.
+4. **Acceptance criterion 2 is satisfied via "zero gates needed"**: no
+   `Config.PACKAGE_VERSION` exists in the tree (`NO-CONFIG`), so there is no
+   ≥48 branch to self-check.
+5. **The harness copy is evidence only** (`/tmp/opencode/m4-s10/`): nothing was
+   added to `scripts/` or `tests/`, and the fix needed no test change (the
+   suites cover the pure modules; the tooltip timing is harness-proven).
+6. **For S11:** only the internal one-shot changed; the manual hover and
+   Settings → Accessibility → Reduce Animation lines are unchanged. The real
+   session still needs the mandatory re-login (ESM cache) — no reload was spent
+   here.
+7. **Evidence:** `/tmp/opencode/m4-s10/` (`run.log`, `s10-greps.log` inside
+   `/tmp/opencode/s10-audit/`, `s4-*` snapshots/torture files, `shell.log`,
+   `pack.log`, `pack-s10.log`) and `/tmp/opencode/s10-audit/` (upstream 45.0/
+   48.0/49.0/50.0 JS, the 51.2 gresource extraction, gjs NEWS/override checks,
+   BCD JSON). Scripts stay in `/tmp` (never in `scripts/`).

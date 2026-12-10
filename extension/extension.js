@@ -512,10 +512,15 @@ export default class OpenCodeLimitsExtension extends Extension {
         if (this._indicator.menu && this._indicator.menu.isOpen)
             return;
         this._clearTooltipTimeout();
-        this._tooltipTimeoutId = GLib.timeout_add_once(
+        // One-shot via timeout_add + SOURCE_REMOVE, not the convenience
+        // GLib.timeout_add_once: gjs only exposes that override since 1.88
+        // (GNOME 50), so it is undefined on 45-49 (sprint-004 S10 audit). The
+        // id is the same source id source_remove() takes in the teardown.
+        this._tooltipTimeoutId = GLib.timeout_add(
             GLib.PRIORITY_DEFAULT, this._tooltipDelayMs, () => {
                 this._tooltipTimeoutId = null;
                 this._showTooltip();
+                return GLib.SOURCE_REMOVE;
             });
     }
 
