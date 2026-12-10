@@ -17,6 +17,40 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 (nothing yet)
 
+## [0.2.0] - 2026-12-10
+
+Second milestone (M2 — data): the extension now shows live OpenCode Go
+usage with error states and automatic polling.
+
+### Added
+
+- `lib/usage.js` — pure usage model: response parsing, remaining-percent,
+  reset countdown formatting, response classification (auth expired /
+  entitlement / service error / bad payload), status hints.
+- `lib/keys.js` — key resolver chain: settings key → `auth.json` → local
+  OpenCode service (`~/.local/state/opencode/service.json`, Basic auth) →
+  legacy `account.json`, gated by the new `key-auto-detect` setting.
+- `lib/client.js` — Soup 3 `UsageClient`: 30 s timeout, descriptive
+  User-Agent (Cloudflare-safe), cancellation and idempotent teardown.
+- Live popup data: bars show remaining percent, `N% left` suffixes, reset
+  countdowns and ok/rate-limited status colors.
+- Status row with exact error states (no key, key expired incl. legacy
+  hint, subscription required, service error, bad payload, network with/
+  without cached data) and a keep-or-zero policy for stale bars.
+- Poll timer (`polling-interval`, floor 60 s), 60 s refresh-on-open
+  throttle, in-flight guard, full teardown on disable.
+- `key-auto-detect` GSettings toggle with an `Adw.SwitchRow` in prefs.
+- `pack.sh` lib-manifest audit (every `extension/lib/` file must ship).
+
+### Changed
+
+- Plain `gnome-extensions pack extension/` is no longer sufficient (it
+  omits `lib/`); `./scripts/pack.sh` is the supported packaging path.
+- Research docs: corrected local service record path/auth, Cloudflare
+  User-Agent behavior, dangerous `gnome-extensions install --force` over
+  the dev symlink (empties the target — unlink first), harness dconf
+  hazard notes.
+
 ## [0.1.0] - 2026-12-09
 
 First milestone (M1 — scaffold): a working, packable extension with panel
