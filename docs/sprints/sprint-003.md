@@ -589,11 +589,11 @@ repo changes.
 
 **Acceptance criteria:**
 
-- [ ] `gjs -m tests/oauth-test.js` exits 0 printing `ALL PASS`, including
+- [x] `gjs -m tests/oauth-test.js` exits 0 printing `ALL PASS`, including
       every `nextPollStep` table row and every `needsRefresh` boundary row.
-- [ ] `oauth.js` has zero `gi://` imports and zero logging statements
+- [x] `oauth.js` has zero `gi://` imports and zero logging statements
       (greps).
-- [ ] `./scripts/pack.sh` still passes its audit (new `lib/oauth.js` ships
+- [x] `./scripts/pack.sh` still passes its audit (new `lib/oauth.js` ships
       — dynamic tree-vs-zip check).
 
 **Verification (runnable):**
@@ -1244,3 +1244,117 @@ planner's call; S1 does not implement any of it.
 M3/S7 step (open `verification_uri_complete`, approve in the browser) and
 needs no probe secret retained here — the probe's device code expired with its
 600 s TTL and was never written to disk (only lengths were printed).
+
+### S2 — `lib/oauth.js`: pure device-flow core (2026-12-10)
+
+**Status: done.** `extension/lib/oauth.js` (zero `gi://`, zero I/O, zero
+timers, zero output) + `tests/oauth-test.js` (67 assertions, `gjs -m`).
+No network, no GSettings, no shell; nothing in the repo outside those two files
+changed.
+
+**Module surface** (all exported; comments cite the contract/verification
+status inline):
+
+- Constants: `OAUTH_CLIENT_ID='opencode-cli'`, `CONSOLE_BASE`,
+  `DEVICE_CODE_URL`, `DEVICE_TOKEN_URL`, `REVOCATION_URL` (`…/console/auth/
+  oauth/revoke`, shape unverified), `TOKEN_HINT_REFRESH`/`TOKEN_HINT_ACCESS`
+  (RFC 7009 strings for S3's revocation bodies).
+- Builders: `buildDeviceCodeRequest()`, `buildDevicePollRequest(deviceCode)`
+  (grant type `urn:ietf:params:oauth:grant-type:device_code`),
+  `buildRefreshRequest(refreshToken)`, `buildRevocationBody(token, hint)`.
+- Parsers: `parseDeviceCodeResponse(status, bodyText, nowSec)` (deadline
+  `now+expires_in`, absent → `+600`; `interval` absent → 5; requires
+  `device_code`, `user_code` and a resolvable `verification_uri_complete`;
+  `verificationUri` falls back to the complete URI when the plain field is
+  absent), `resolveVerificationUri`, `classifyTokenResponse(status, bodyText,
+  nowSec)`.
+- State: `nextPollStep({deadlineAt, intervalSec}, classification, nowSec)`,
+  `needsRefresh(tokens, nowSec)`.
+
+**Implementation decisions worth the planner's eye** (all inside the S2 brief,
+none expand scope):
+
+1. Error results are **short machine codes only** — the OAuth `error` value
+   when the body has one, else `http-<status>` / `invalid_response`. No body
+   text, `error_description`, `_tag` or credential value is ever echoed
+   (asserted: `device-code-error-no-credential-echo`,
+   `classify-error-no-token-echo`).
+2. `pending`/`slow_down` are recognised **only on HTTP 400** (the plan's
+   wording, RFC 8628); the same body on another status is a plain error that
+   preserves the code (`classify-pending-requires-400`).
+3. `nextPollStep`'s `wait` result echoes `deadlineAt` + the raised
+   `intervalSec`, so S4 persists slow_down by rebuilding its state from the
+   result (`poll-slow-down-interval-persists`). Deadline rule implemented as
+   the plan's `nowSec + forSec > deadlineAt` **plus** `nowSec >= deadlineAt`
+   (a reached deadline is terminal even if a zero interval would "fit"); a
+   wake-up landing exactly on the deadline is still scheduled and the *next*
+   step fails (`poll-wait-at-exact-deadline-boundary`,
+   `poll-step-after-boundary-expires`). `ok`/terminal-error resolve before the
+   deadline check (a token that arrives at the buzzer still wins).
+4. `needsRefresh`: `expiresAt === 0` means "no expiry info" — a stored access
+   token is used as is; only a missing access token triggers a refresh then
+   (plan's design decision 4 / the S2 test table row).
+5. `resolveVerificationUri` also handles the protocol-relative shape
+   (`//host/…` → `https:…`); empty/unparseable → `null`, which
+   `parseDeviceCodeResponse` turns into `invalid_response` (risk 15: no crash).
+
+**Verification (all run in the repo root, 2026-12-10):**
+
+```text
+$ gjs -m tests/oauth-test.js          → exit 0, 67 × PASS, ALL PASS
+$ grep -nE "gi://" extension/lib/oauth.js               → no match  (PURE-OK)
+$ grep -nE "console\.|\.log\(|print\(" extension/lib/oauth.js → no match (NO-LOG-OK)
+$ ./scripts/pack.sh | tail -3         → "OK: zip audit passed (5 required
+                                        entries present, nothing unexpected)";
+                                        unzip listing has lib/{client,keys,usage,oauth}.js,
+                                        nothing from tests/
+```
+
+Passing case groups (names in the suite): constants (`constants-client-id`,
+`constants-endpoints`, `constants-token-hints`); builders
+(`build-device-code-request`, `build-device-poll-request`,
+`build-refresh-request`, `build-revocation-body-{refresh,access}-hint`);
+URI resolution (`resolve-{relative-path,absolute-path,absolute-uri-passthrough,
+external-absolute-passthrough,protocol-relative,empty-null,missing-null}`);
+device-code parsing (`device-code-s1-shape` incl. `expiresAt=now+600`/
+`intervalSec=5` and server-relative URIs, `-expires-interval-fallbacks`,
+`-absolute-uris`, `-missing-{device-code,user-code,complete-uri}`,
+`-empty-complete-uri`, `-malformed-json`, `-non-200-{error-code,no-body}`,
+`-error-no-credential-echo`); token classification (`classify-pending`,
+`-slow-down`, `-ok-with-rotation-schema`, `-ok-without-refresh-token`,
+`-ok-without-expires-in`, `-invalid-grant`, `-expired-token`,
+`-refresh-grant-bogus-token`, `-pending-requires-400`, `-junk-body`,
+`-200-missing-access-token`, `-200-non-string-access-token`, `-500-empty`,
+`-error-no-token-echo`); poll machine (`poll-pending-waits-interval`,
+`-slow-down-adds-5s`, `-slow-down-interval-persists`, `-ok-done`,
+`-terminal-error-fails`, `-pending-near-deadline-expires`,
+`-deadline-reached-expires`, `-past-deadline-expires`,
+`-slow-down-near-deadline-expires`, `-wait-at-exact-deadline-boundary`,
+`-step-after-boundary-expires`, `-ok-wins-over-deadline`,
+`-error-wins-over-deadline`, `-unknown-classification-fails`); refresh skew
+(`refresh-fresh`, `-at-skew-minus-1s`, `-at-skew-boundary`, `-expired`,
+`-no-access-token`, `-no-tokens`, `-no-args`, `-expires-at-zero-keeps-token`,
+`-expires-at-zero-no-access`, `-without-refresh-token`); module purity
+(`purity-source-loaded`, `-no-gi-imports`, `-no-logging`, self-checked by
+reading the module source).
+
+**Regression:** `gjs -m tests/usage-test.js` → ALL PASS;
+`gjs -m tests/keys-test.js` → ALL PASS. `tests/client-live-test.js` was **not
+run** — it makes live `opencode.ai` `/usage` requests unconditionally and the
+sprint politeness budget has no S2 line for it (S1 closed at 10/10); it imports
+only `client.js`/`usage.js`/`keys.js`, none of which changed. Its syntax was
+checked out-of-tree (`node --check` on a copy) to rule out a packaging-time
+surprise. If the planner wants it re-run, that is one live operation from the
+S7/S8 budget.
+
+**Notes / surprises for planning (none blocking):**
+
+- GJS 1.90 has no global `URL` constructor, so the suite's purity self-check
+  walks `import.meta.url` with `Gio.File` instead. Test-only; the module itself
+  stays `gi://`-free.
+- Fixtures use only obviously fake literals (`dummy-device-code-m3`,
+  `dummy-user-code` display value, `dummy-access-token-m3`,
+  `dummy-refresh-token-m3`, `dummy-refresh-token-m3-rotated`); no real key,
+  token or body content is read or printed.
+- No changes to `client.js` in this task — `postJson` is S3.
+
