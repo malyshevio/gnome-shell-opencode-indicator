@@ -16,7 +16,7 @@ goal list.
 |---|---|---|---|
 | 1 | Research: OpenCode API | ✅ done | `docs/research/opencode-api.md` (verified 2026-12-09) |
 | 2 | Research: GNOME Shell platform | ✅ done | `docs/research/gnome-shell.md` (verified 2026-12-09) |
-| 3 | Implementation | 🚧 in progress | M1 ✅ done — `docs/sprints/sprint-001.md`; M2 next |
+| 3 | Implementation | 🚧 in progress | M1 ✅ (`docs/sprints/sprint-001.md`), M2 ✅ (`docs/sprints/sprint-002.md`) — M3 next |
 
 ## Milestones (Phase 3)
 
@@ -40,6 +40,12 @@ no session restart for CSS/prefs changes and no logout for JS changes
 
 ### M2 — Data: API client + live bars
 
+**Status:** ✅ done — accepted 2026-12-10 (planner verdict PASS).
+Evidence: `docs/sprints/sprint-002.md` (S1–S8 feedback + S8 acceptance
+table + "Planner verdict" section). Standing caveats (see Risks): entitlement
+state is fixture/seam-covered only (live 403 unreachable), live request budget
+overran the estimate, interactive click checks remain with the user.
+
 - Soup 3 client for `GET https://opencode.ai/inference/go/v1/usage` with
   Bearer key, timeouts, cancellation on disable.
 - Key resolver priority: GSettings key → auto-detect
@@ -54,7 +60,7 @@ no session restart for CSS/prefs changes and no logout for JS changes
 expired key shows a clear "key expired/invalid" state; `journalctl` shows no
 key material; polling stops cleanly on disable (no orphan sources).
 
-### M3 — "Sign in with OpenCode" (OAuth)
+### M3 — "Sign in with OpenCode" (OAuth) — ⏭️ next
 
 - Native OAuth 2.0 (authorization code + PKCE S256, loopback redirect via a
   tiny Soup listener) against the discovered Console AS; dynamic client
@@ -114,11 +120,19 @@ checklist in the sprint file fully ticked; published or ready to publish.
 - User interactive manual checks pending (optional, everything else is
   automated): real click / `Esc` / outside-click popup flow, literal typing
   in prefs, copy-block — checklists in `docs/sprints/sprint-001.md` (S4–S6
-  "Manual checks"), run in the real session after the first re-login.
-- Installing a zip **replaces** the dev symlink with a real directory;
-  `install-dev.sh` deliberately refuses to clobber a non-symlink, so restore
-  needs `rm -rf <extdir>` first (or a future `--replace-zip-install` flag).
-  One-line doc note for `install-dev.sh`/`pack.sh` still wanted (S8 note).
+  "Manual checks") and `docs/sprints/sprint-002.md` (S6–S8 "Manual checks":
+  click-open throttle, polling-interval re-arm, unlink-first zip install,
+  post-unlock re-check), run in the real session after the first re-login.
+- Packer danger (sprint-002 S7; research §7 updated 2026-12-10):
+  `gnome-extensions install --force` over the dev **symlink** EMPTIES the
+  symlink's target (the repo's `extension/`) before failing — always unlink
+  first (`rm -f <extdir>`) and restore with `./scripts/install-dev.sh`
+  afterwards (it refuses to clobber a real directory).
+- README + AGENTS "plain `gnome-extensions pack` must work" wording is stale
+  (sprint-002 S7): plain `pack extension/` now omits `lib/` and yields a zip
+  that cannot load — `./scripts/pack.sh` is the supported path. **The
+  orchestrator fixes those two files** at release time (planner-verdict
+  follow-up).
 - M4 item (S5 finding B): bar height equals the menu-row content height —
   CSS `height` is only a floor (rows stretch children). Visually thinner
   bars need row padding or a non-row layout.
@@ -126,6 +140,21 @@ checklist in the sprint file fully ticked; published or ready to publish.
   `st-*()` color functions are verified on St 51.1 but parse-unverified on
   45–46; a version-gated upgrade needs a JS-selected stylesheet or
   JS-injected style. Until then the safe 45–51 form is rgba/hex literals.
+- M4 item (sprint-002 S5): the status row's primary + hint labels sit on one
+  line side by side — long error states widen the popup; wrapping/reflow is
+  M4 polish.
+- Entitlement state (sprint-002 risk 3): the 403 `EntitlementError` path is
+  verified via the research-body fixture + the `_renderError` seam only — a
+  live 403 is unreachable on the dev machine (CF 1010 masks non-Go keys).
+  If the user ever holds a valid non-Go `oc_sk_` key, run the manual check.
+- Politeness budget (sprint-002 S8): the sprint used ≈33 live one-shot
+  requests vs the planned ~15–25 (no loops; the acceptance sweep's essential
+  set was 5). Future sprint plans: budget ~10 per acceptance sweep and count
+  regression re-runs into it.
+- Harness hazard (sprint-002 S8, research §6): a throwaway session's
+  `gnome-extensions disable/enable` can write the user's real
+  `org.gnome.shell enabled-extensions` dconf key — future harness plans must
+  snapshot/restore it or run under a separate dconf profile.
 - i18n later (S7 finding D): the packer msgfmt-compiles `po/` → `locale/`
   and leaks an empty `locale/` entry when `po/` has no `.po`; the zip audit
   whitelist already allows `po/*`/`locale/*` so this won't false-alarm.

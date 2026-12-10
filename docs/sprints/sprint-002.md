@@ -6,8 +6,8 @@
 | Sprint | 002 (builds on accepted sprint 001) |
 | Owner | `sprint-planner` (plan) / `coder` (execution) |
 | Created | 2026-12-10 |
-| Status | 🚧 in progress |
-| Verification verdict | — (planner fills after execution) |
+| Status | ✅ done — accepted 2026-12-10 (planner verdict PASS) |
+| Verification verdict | **PASS** — all four ROADMAP M2 acceptance bullets have fresh S8 evidence (a) live bars == a fresh reference `/usage` fetch byte-for-byte + exact per-bar render asserts, (b) live 401 + legacy-key probe show the exact "Key expired or invalid" state, (c) redaction-safe scans: 0 key-material hits across journal / evidence / repo, (d) 6 timer-armed toggles prove sources gone via `find_source_by_id` + 70 s orphan watch clean. Non-blocking caveats: entitlement state is fixture/seam-covered only (unreachable live), live request budget ~33 vs the ~15–25 estimate, interactive click checks remain with the user. |
 
 ## Goal
 
@@ -891,13 +891,13 @@ reports results, the planner records the verdict)
 
 **Acceptance criteria:**
 
-- [ ] All four ROADMAP M2 acceptance bullets have recorded passing evidence
+- [x] All four ROADMAP M2 acceptance bullets have recorded passing evidence
       in one table.
-- [ ] 5× timer-armed toggle: no leftovers, no errors, no orphan sources
+- [x] 5× timer-armed toggle: no leftovers, no errors, no orphan sources
       (per note 1(d)).
-- [ ] Redaction-safe key-leak counts are 0 across journal + harness logs for
+- [x] Redaction-safe key-leak counts are 0 across journal + harness logs for
       the whole sprint window; `dummy-invalid-key-m2` count 0 in journal.
-- [ ] Test values reset; checkboxes S1–S8 all marked (or blockers listed).
+- [x] Test values reset; checkboxes S1–S8 all marked (or blockers listed).
 
 **Verification (runnable):** the commands in notes 1–2 (each sub-check has
 its runnable form from S4–S6); final summary pasted into "Coder feedback".
@@ -1577,4 +1577,249 @@ Log watching throughout (real session, read-only):
   after that, open the popup once to confirm the live bars from the repo
   copy again (no re-login needed — the symlinked extension is already
   loaded).
-- S8: _pending_
+- S8: done. M2 acceptance sweep — **evidence only, no product code** (the only
+  file changed is this sprint file). Harness `/tmp/opencode/s8/`
+  (`run.sh` → `inner.sh` inside one throwaway `dbus-run-session` headless
+  shell; user session untouched; scripts never live in `scripts/`).
+  **Final green run:** 2026-12-10 15:53:49 +05:00, `HARNESS-FAILS=0`,
+  **138 `PASS` lines, 0 `FAIL`**, `opencode-limits` shell-log lines 20
+  (= 10 enable/disable pairs), shell-log `JS ERROR` 0. Run 1 had three
+  harness-assertion bugs only (see note b) and no product change was needed;
+  `s8-output-run1.log` kept.
+
+  **ROADMAP M2 acceptance — one table, four bullets:**
+
+  | # | ROADMAP M2 acceptance bullet | Verdict | Evidence (final run) |
+  |---|---|---|---|
+  | a | with a valid key, all three bars match the Console values | **PASS** | See A below: popup model == fresh reference `/usage` fetch (the same numbers the Console dashboard shows, per the research UX mapping), and every bar/field == its model. |
+  | b | expired key shows a clear "key expired/invalid" state | **PASS** | Cold-start live 401 → `Key expired or invalid` + exact hints, zeroed bars; legacy probe `auth-expired code=api_key_expired`. |
+  | c | `journalctl` shows no key material | **PASS** | Redaction-safe scan (4 in-memory patterns, counts only): 0 hits in the full-window journal, in all sprint evidence and in the repo. |
+  | d | polling stops cleanly on disable (no orphan sources) | **PASS** | 6 timer-armed toggles + in-flight cancel + 70 s watch: timer source gone from the main context after every disable, no actors, no errors, counters frozen. |
+
+  **A) (a) live bars vs a fresh reference fetch.** Throwaway shell, `api-key
+  ''` + auto-detect on → startup `enable()` fetched live: `_state
+  {kind:"ok", source:"auth-json"}`, `fetchCount 1`, `itemCount 4` (status row
+  hidden, `rowIndex -1`). Model: rolling `percent 1 status ok`
+  `resetsAt 2026-12-10T14:41:54Z`, weekly `50/ok/2026-12-14T00:00:00Z`,
+  monthly `75/ok/2026-12-13T09:14:42Z`; fills `["width: 9.9em","width: 5em",
+  "width: 2.5em"]`, suffixes `["99% left","50% left","25% left"]`,
+  countdowns `["resets in 3h 48m","resets in 3d 13h","resets in 2d 22h"]`,
+  classes `opencode-limits-status-ok` ×3. Reference fetch 1.8 s later
+  (`/tmp/opencode/s8/reference.js`, same resolver chain, in memory):
+  **identical** percents/statuses/`resetsAt` for all three windows →
+  `COMPARE-SUMMARY drift=0 renderFails=0`, 15 PASS lines (3 reference-match +
+  fill/suffix/countdown/class per bar), compare exit 0; the retry-once rule
+  was not needed. Opening the popup right after the fetch left `fetchCount`
+  at 1 (60 s open throttle holds). Screenshot `s8-a-live.png` (2,153,619
+  bytes: three distinct live fills + suffixes/countdowns + Preferences).
+  **B) (b) expired key.** Cold start with `api-key dummy-invalid-key-m2`
+  (+ auto-detect on): `_state {kind:"auth-expired", source:"settings"}`,
+  `fetchCount 1` (the real 401 came from `opencode.ai` through client +
+  classify + render), primary `Key expired or invalid`, hint `Create a new key
+  in the OpenCode Console`, row visible at menu index 0 (`statusIsFirst`),
+  `itemCount 5`, bars zeroed exactly (`["width: 0em"]×3`, `["–"]×3`,
+  `["–"]×3`), fill classes without a status modifier; screenshot
+  `s8-b-auth-expired.png` (2,145,268 bytes). Same live lifetime, seam-only
+  second evidence: `_renderError('auth-expired','account-json')` → primary
+  unchanged + hint `Legacy OpenCode login key expired — create a new key`
+  (em dash exact), then the live state was restored for the record. The
+  legacy-key **live probe** is the client suite's 401 case:
+  `RESULT 401-case: http=401 kind=auth-expired code=api_key_expired` (the real
+  `account.json` key, read in memory; only key length 67 is ever mentioned).
+  **C) (c) key-material hygiene.** Patterns built in memory by
+  `leakcheck.py` from the real `auth.json` key, `account.json` legacy key,
+  `service.json` password and the derived `Basic` credential (4 patterns,
+  counts only):
+  (1) `journalctl --since '2026-12-10 00:00:00' -o cat
+  _EXE=/usr/bin/gnome-shell` → 476 lines, coverage 2026-12-10T10:29:31 →
+  15:43:22 (session start; no earlier shell entries today) → **hits 0**;
+  (2) same for `_EXE=/usr/bin/gjs` → 0 lines → **hits 0**;
+  (3) every text evidence file of the sprint (`/tmp/opencode/s1…s8`: logs,
+  JSON, raw Eval payloads, transcripts) → **hits 0**;
+  (4) repo sources/docs (`extension/`, `tests/`, `scripts/`, `docs/`,
+  README/ROADMAP/AGENTS/CHANGELOG) → **hits 0**.
+  `dummy-invalid-key-m2`: **0** in the full-window journal, **0** in the
+  harness evidence. `Authorization`/`Bearer` markers: 0 in the throwaway shell
+  log, 0 in the journal extract. `JS ERROR`: 0 in the throwaway shell log, 0
+  in the journal, 0 mentioning the extension (the journal's only stack traces
+  belong to `appindicatorsupport`, unrelated). Log lines contain only
+  `enabled`/`disabled`.
+  **D) (d) clean disable.** Before each disable the timer source was armed and
+  **alive**; after each disable the exact source id was **not** retrievable
+  from the main context (`GLib.MainContext.default().find_source_by_id(id)
+  === null`) — runtime source enumeration, stronger than S6's static pairing
+  inventory. 6 armed no-key toggles (`polling-interval 60`, auto-detect off,
+  no network): ids 5155, 5232, 5299, 5621, 5688, 5755 → `ALIVE` → `GONE`;
+  after every toggle `timerId` null, `settingsChangedId`/`apiKeyChangedId`/
+  `autoDetectChangedId`/`menuOpenId` null, `_indicator` null,
+  `statusArea[uuid]` undefined, `indicatorPresent false`, recursive stage
+  sweep of `opencode-limits*` style classes `[]`, `fetchCount 0`, and
+  `GetExtensionErrors (@as [],)` — 18 error checks, all empty.
+  In-flight cancellation: a second refresh was pointed at a loopback "slow"
+  fixture (message paused), the request demonstrably arrived (`REQ=1`), then
+  `disable()` ran mid-flight → no errors, `inFlight false`, client/
+  cancellable/settings null, timer `GONE`, no actors. Orphan watch: 70 s
+  (> the 60 s interval) with the extension disabled → fast fixture 1→1, slow
+  fixture 1→1, 0 new `opencode-limits` lines (the one new shell-log line is an
+  unrelated `xdg-desktop-portal` secrets warning), indicator still gone.
+  Fresh lifetime afterwards: enable → `ok`, `fetchCount 1` (live), timer
+  10798 armed, errors empty; disable → timer `GONE`, no actors, errors empty.
+  **Regression — all four suites green (`s8-suites.txt`):**
+  `tests/usage-test.js` exit 0 `ALL PASS` (44 assertions);
+  `tests/keys-test.js` exit 0 `ALL PASS`; `tests/keys-test.js --live` exit 0,
+  `source=auth-json keylen=51`, `ALL PASS`; `tests/client-live-test.js` exit 0,
+  16 `PASS` + `ALL PASS`, RESULT lines `200-case http=200 kind=ok
+  rolling=1 weekly=50 monthly=75`, `401-case http=401 kind=auth-expired
+  code=api_key_expired`, `network-case kind=network-error`, `cancel-case
+  kind=cancelled destroy=no-pending`, `ua-check kind=ok
+  ua=opencode-limits/0.1 (gnome-shell-extension)`. Static: `node --check`
+  EXT-SYNTAX-OK, `glib-compile-schemas --strict` SCHEMA-OK, `polling-interval`
+  range `60 3600`, code clamp present, SYNC-DISABLE-OK, `Gtk|Adw|vertical` 0,
+  logging statements in `extension/lib/` 0, 4 × `connect`/`disconnect` +
+  `timeout_add_seconds`/`source_remove` paired.
+  **Reset / tree.** `api-key ''` (`dconf ['']`, gsettings `''`),
+  `key-auto-detect true`, `polling-interval 300`. `./scripts/install-dev.sh`
+  OK → symlink to the checkout, 9 files under `extension/`,
+  `schemas/gschemas.compiled` present. Worktree: 48 files, all expected
+  sources/docs/fixtures; no `*.zip`/`*.log`/`*~`/`*.swp`/`*.orig`/
+  `__pycache__`/`dist` (the S7 `dist/…zip` artifact was removed — it is
+  gitignored and `./scripts/pack.sh` regenerates it). Harness scripts and all
+  evidence stay in `/tmp/opencode/s8/`. **S7 packer incident** (install over
+  the dev symlink empties the checkout): not reachable here — this sweep never
+  installs a zip; the symlink was only re-created by `install-dev.sh`, which
+  refuses to clobber a real directory (evidence: `SYMLINK-OK`, repo file
+  count 9, target intact).
+  **Notes for the planner (nothing blocking):**
+  (a) **Runtime source enumeration *is* observable in Eval:**
+  `find_source_by_id()` works in unsafe-mode Eval (tested), so the plan's
+  note 1(d) / S6 note (e) statement that it is "not observable" is outdated —
+  worth folding into the research/dev-loop notes and reusing in M4's
+  "no sources on disable" acceptance.
+  (b) Harness gotchas for future sweeps (all three cost a run here, evidence
+  in `s8-output-run1.log`): Eval **double-encodes string results**
+  (`(true, '"ALIVE"')`), so a token grep must not expect `'ALIVE'`;
+  every field a snapshot asserts must actually be in the Eval payload (a
+  missing field reads as JSON `null` and looks like a product failure); and
+  exact-string comparisons through Python `json.dumps` need the escaped form
+  (`\u2014`, `\u2013`), not the literal glyphs.
+  (c) **Shared-dconf hazard, new evidence:** a throwaway session's
+  `gnome-extensions disable/enable` *can* write the user's
+  `org.gnome.shell enabled-extensions` key (the real session had our uuid
+  removed for a few minutes during the sweep). Because the real session was
+  **locked** (GNOME 48+ disables user extensions while locked), the shell
+  re-synced the key to its configured list; after the sweep the key holds the
+  same 16 entries in the same order as the 15:51 read (our uuid last), no
+  probe entry remains, and `gnome-extensions info` shows `Enabled: Yes` /
+  `State: INACTIVE` (the normal locked-session view; it activates on unlock).
+  Recommendation for future plans: snapshot/restore
+  `org.gnome.shell enabled-extensions` around harnesses (or run them under a
+  separate dconf profile) — S6's torture had the same latent risk.
+  (d) The lock also means the sweep produced **zero reactive one-shots in the
+  real session** (S6 note g does not apply to this run): the settings changes
+  hit an inactive real-session extension, so nothing but the harness talked to
+  `opencode.ai`.
+  (e) **Politeness accounting:** `opencode.ai` `/usage` one-shots this task =
+  run 1: 5 (startup, reference, dummy 401, E enable, F enable) + 1 standalone
+  reference probe used to validate `reference.js`; run 2 (final): 5
+  (same five; no reference retry); `client-live` (run 1 only) ≈ 2 live + 1
+  aborted cancellation. Total ≈ 13 single requests, no loops. Sprint
+  cumulative ≈ 20 (S1–S7) + ≈ 13 ≈ 33 vs the plan's "~15–25" estimate —
+  flagged for planning; every request is one-shot and the sweep's essential
+  set is 5 (startup render, reference, dummy 401, E enable, F enable).
+  The rest is the (useful) regression re-run and the failed-run retry.
+  (f) `tests/client-live-test.js` is still the only live client suite (no
+  fixture-only mode); it ran once, which is what the plan allows — the
+  loopback fixtures in this sweep cover the client path for every other
+  phase.
+  (g) Existing data note (no action): the API currently reports monthly
+  `resetsAt` only ≈ 2 d 22 h out (same as S4/S6/S7) with monthly `percent 75`;
+  weekly sits at 50; the 5-hour window resets in ≈ 3 h 48 m. All three
+  matched the reference fetch byte-for-byte, so no drift question for the
+  verdict.
+  **Manual checks for the human (real session, after unlocking):** the
+  extension comes back automatically (`Enabled: Yes`, currently `INACTIVE`
+  because the session is locked); open the popup once to confirm the live
+  bars from the repo copy (no re-login needed), and the two S6 click-level
+  checks (open twice → one refresh; polling-interval edit → re-arm without a
+  fetch) remain manual.
+
+---
+
+## Planner verdict (2026-12-10) — **PASS**
+
+M2 accepted. Per-bullet basis against the ROADMAP acceptance paragraph
+(evidence = S8 table + detail sections A–D, final green run
+2026-12-10 15:53 +05:00, `HARNESS-FAILS=0`, 138 PASS / 0 FAIL):
+
+| ROADMAP M2 bullet | Verdict | Basis (where proven) |
+|---|---|---|
+| a. bars match the Console values | PASS | S8 §A: popup model == fresh reference `/usage` fetch 1.8 s later (`COMPARE-SUMMARY drift=0`, 15 PASS) and every fill/suffix/countdown/class == its model via the oracle (S1-tested helpers pin the render functions). "Console values" rests on the verified UX mapping (`docs/research/opencode-api.md` §"UX mapping": the Console dashboard shows the same `/usage` numbers) — no side-by-side Console screenshot was taken; acceptable, noted. |
+| b. expired key state | PASS | S8 §B: cold-start live 401 (`dummy-invalid-key-m2`) → exact `Key expired or invalid` strings, zeroed bars, screenshot; legacy probe `401 code=api_key_expired` (client suite `RESULT 401-case`) + legacy hint variant exact. |
+| c. no key material in journal | PASS | S8 §C: redaction-safe scan (4 in-memory patterns, counts only) → 0 hits in full-window journal (gnome-shell + gjs), all sprint evidence, and the repo; dummy literal 0; planner's independent repo grep found only doc-format mentions of `oc_sk_`, no values. |
+| d. polling stops cleanly on disable | PASS | S8 §D: 6 armed toggles — timer source `ALIVE`→`GONE` per toggle via `GLib.MainContext.default().find_source_by_id()` (runtime enumeration, stronger than the planned static pairing), all ids null, stage sweep empty, 18 × `GetExtensionErrors (@as [],)`, in-flight cancellation mid-request, 70 s orphan watch clean, fresh lifetime healthy. |
+
+**Standing caveats (non-blocking, recorded honestly):**
+1. `entitlement` state is fixture + `_renderError` seam covered only — a live
+   403 EntitlementError is unreachable on this machine (CF 1010 masks non-Go
+   keys), per sprint risk 3, pre-agreed.
+2. Live-request politeness budget overran the plan's ~15–25 estimate
+   (sprint cumulative ≈ 33 one-shots, no loops; S8 alone ≈ 13, of which the
+   essential acceptance set is 5). Overrun cause: regression re-runs + one
+   harness-assertion retry. Future sprints: plan ~10 per acceptance sweep and
+   count regressions into the budget.
+3. Interactive click checks (popup open/throttle, prefs edits) remain with
+   the human in the real session — pre-agreed (sprint-001 precedent); harness
+   cannot click the panel.
+
+**Deviations/findings ratified:**
+
+- **S4** — debug seams (`_barSuffixes`/`_barCountdowns`, bound
+  `_renderUsage`/`_renderError` for Eval) and the minimal keep-or-zero
+  `_renderError` seam: ratified (Eval cannot `import`; S5 built on it as
+  planned). `_syncDebug()` mirrors with extension-owned fields: ratified;
+  future plans must name the extension field (`stateObj._lastFetchAt`) as the
+  seam, not the indicator mirror.
+- **S5** — `key-auto-detect` schema key (plan risk 1): **ratified** — genuine
+  user control (manual-key-only mode), makes the `none` state testable without
+  touching read-only key files, already exposed in prefs. Status-row
+  single-line layout (long states widen the popup): ratified as shipped;
+  **wrapping/reflow moves to M4**.
+- **S6** — (a) throttle reads `this._lastFetchAt` on the extension, Eval
+  rewind targets `stateObj`: ratified (mirror is a copy; behaviour verified
+  both directions); (b) settings-edit refreshes bypass the 60 s throttle by
+  design (in-flight guard only): ratified — matches plan note 2, user edits
+  must apply immediately; (d) frozen-counter runtime check deferred to S8:
+  ratified retroactively — S8 delivered it (70 s watch + fixture counts).
+- **S7** — manifest/missing-lib audit gap (plan didn't anticipate that a
+  whitelist cannot *require* entries): ratified — the dynamic tree-vs-zip
+  check is minimal, list-free, and negative-tested both ways. Plain-pack
+  warning in `pack.sh` output + unlink-first install guidance: ratified;
+  the underlying packer danger is now in `docs/research/gnome-shell.md` §7.
+- **S8** — shared-dconf hazard (`gnome-extensions disable/enable` from a
+  throwaway session can write the user's `org.gnome.shell enabled-extensions`
+  key): ratified as a standing harness hazard — future harness plans **must**
+  snapshot/restore that key or use a separate dconf profile
+  (`docs/research/gnome-shell.md` §6). `find_source_by_id()` Eval
+  observability: ratified, recorded in research §6 (supersedes the plan's
+  "not observable" claim; reuse in M4 acceptance).
+- **S1–S3 minor notes** (fillWidthStyle extra export; `formatCountdown`
+  zero-component dropping; `statusHint` hint-only export; explicit-boolean
+  `classifyTransportError`; `readFile`/`cancellable`/`SOURCES` injections;
+  loopback-only service URL enforcement; scan-continues-past-empty-key;
+  additive result fields; `print()` in the live test; deferred-throw failure
+  accumulation): all ratified — no behaviour deviates from the acceptance
+  tables; the hardening additions (loopback enforcement, defensive
+  auto-detect-ON) are strictly safer.
+
+**Research consistency:** `docs/research/opencode-api.md` already carries the
+service-record path correction (state dir) and the CF 1010 UA finding —
+consistent with the shipped code. `docs/research/gnome-shell.md` §7's old
+"install replaces the symlink" note was **unsafe as written** and has been
+replaced with the dangerous-finding guidance; §6 gained the dconf hazard and
+the `find_source_by_id()` fact.
+
+**Follow-ups:** README + AGENTS "plain pack must work" wording is stale
+(plain `gnome-extensions pack extension/` now yields a zip without `lib/`) —
+planner-owned files fixed by the **orchestrator** at release time (out of this
+verdict's scope). Status-row wrapping, themed accent colors, bar height,
+tooltips, 429/5xx backoff, `resetsAt` relabeling → M4 (see ROADMAP).

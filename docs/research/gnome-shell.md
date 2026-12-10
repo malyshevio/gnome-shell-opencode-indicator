@@ -250,6 +250,31 @@ a separate, still-valid path (**unverified live**); `gnome-shell-test-tool
 --devkit` is dead on the dev machine (it forwards to the rejected `--devkit`
 flag). The smoke-test pattern is the headless harness in §6 item 1.
 
+**Harness hazards & Eval observability (verified sprint 002 / S8,
+2026-12-10):**
+
+- **Shared-dconf hazard:** a throwaway session's `gnome-extensions
+  disable/enable` can write the **user's real** `org.gnome.shell
+  enabled-extensions` dconf key (observed: the real session's list was
+  modified during a harness sweep; it was only restored because the locked
+  session re-syncs the key on lock — GNOME 48+ disables user extensions while
+  locked). Future harness plans must **snapshot and restore** the key around
+  the run, or run under a separate dconf profile. Never assume a throwaway
+  `dbus-run-session` isolates dconf — it does not.
+- **Runtime source liveness IS observable in Eval** — supersedes the "runtime
+  source enumeration is not observable" claim in sprint-002's plan (S6
+  note e): with `--unsafe-mode`,
+  `GLib.MainContext.default().find_source_by_id(id)` returns `null` after
+  `source_remove(id)` — verified per-toggle in S8's teardown sweep (timer id
+  `ALIVE` before disable → `GONE` after). Reuse this in M4's "no sources on
+  disable" acceptance instead of static pairing greps alone.
+- Eval gotchas that cost harness runs (S8): string results are
+  double-encoded (`(true, '"ALIVE"')`), so token greps must expect the
+  escaped form; every field a snapshot asserts must be present in the Eval
+  payload (a missing field reads as JSON `null` and mimics a product
+  failure); exact-string compares through Python `json.dumps` need escaped
+  forms (`\u2014`, `\u2013`), not literal glyphs.
+
 ## 7. Packaging & publishing
 
 ```bash
@@ -278,9 +303,26 @@ gnome-extensions enable <uuid>
     directory entry into the zip — gate the flag on `lib/` being non-empty.
   - `po/` is msgfmt-compiled into `locale/` in the zip; a `po/` without
     `.po` files leaks an empty `locale/` entry (sibling of the `lib/` leak).
-  - `gnome-extensions install` of a zip **replaces** a dev symlink at the
-    extension dir with a real directory; `install-dev.sh` refuses to clobber
-    a non-symlink, so `rm -rf` the dir before restoring the symlink.
+  - **DANGEROUS (verified sprint 002 / S7, 2026-12-10, gnome-extensions 51.1 —
+    supersedes the earlier "install replaces the symlink" note):**
+    `gnome-extensions install --force` of a zip while the extension dir is a
+    dev **symlink** EMPTIES the symlink's target — the repo checkout's
+    `extension/` directory (all files deleted) — and only then fails with
+    `Can't recursively copy directory` (exit 2). Reproduced in isolation with
+    a temp `XDG_DATA_HOME` (9 target files → 0). **Always unlink the dev
+    symlink first** (`rm -f ~/.local/share/gnome-shell/extensions/<uuid>`)
+    before installing a zip; restore the dev checkout afterwards with
+    `./scripts/install-dev.sh` (it deliberately refuses to clobber a real
+    directory). A damaged checkout can be restored byte-identically from the
+    installed copy or a freshly packed zip.
+  - **Zip audit / manifest (verified sprint 002 / S7):** a whitelist can never
+    *require* entries, so verify every module ships: every file under
+    `extension/lib/` must appear as `lib/<relpath>` in the zip — a dynamic
+    tree-vs-zip check (`scripts/pack.sh`; GNU `find -printf`, Linux-only).
+    Negative-tested both ways (ship-flag removed; file silently dropped from
+    the zip) → loud failure. Plain `gnome-extensions pack extension/` omits
+    `lib/` entirely once the extension uses it — `./scripts/pack.sh` is the
+    supported path.
 - `gnome-extensions upload --accept-tos` (Shell 49+) uploads to EGO directly.
 - EGO review essentials: GPL-compatible license (GPL-3.0-or-later OK);
   **"Extensions must not be AI-generated"** — AI assistance is allowed as a
