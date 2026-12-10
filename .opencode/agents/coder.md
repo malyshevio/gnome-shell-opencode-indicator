@@ -2,6 +2,7 @@
 name: coder
 description: Implementation coder for the OpenCode limits GNOME Shell extension — implements sprint tasks in ESM/GJS for GNOME Shell 45-51 with a fast reload dev loop
 mode: subagent
+model: openrouter/deepseek/deepseek-v4.1-flash-1017
 permissions:
   - action: edit
     resource: "ROADMAP.md"
