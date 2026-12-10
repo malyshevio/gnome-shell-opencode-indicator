@@ -425,6 +425,65 @@ export class TokenManager {
     }
 }
 
+/**
+ * GSettings-backed session store for the three typed oauth keys (design
+ * decision 1: one key per value, never a JSON blob). Duck-typed against
+ * Gio.Settings — only `get_string`, `set_string`, `get_int64` and `set_int64`
+ * are used — so a plain mock covers it in tests and this module stays free of
+ * introspection imports.
+ *
+ * The write ORDER is part of the contract in both directions, because the
+ * access token is the single `changed::oauth-access-token` trigger:
+ * - setTokens writes expiry → refresh → access LAST: no reader ever sees a
+ *   half-updated session.
+ * - clearTokens writes refresh → expiry → access LAST: clearing the access
+ *   token first would let a reader see the old access token next to an
+ *   already-empty refresh token and re-spend that refresh token.
+ *
+ * A missing key (stale installed schema) reads as an empty session; write
+ * errors surface to the caller (the TokenManager maps them to its own failure
+ * handling). Both the prefs process and the shell use this store.
+ */
+export function makeGsettingsTokenStore(settings) {
+    const readString = key => {
+        try {
+            return settings.get_string(key);
+        } catch {
+            return '';
+        }
+    };
+    const readExpiresAt = () => {
+        try {
+            const value = Number(settings.get_int64('oauth-expires-at'));
+            return Number.isFinite(value) ? value : 0;
+        } catch {
+            return 0;
+        }
+    };
+
+    return {
+        getTokens() {
+            return {
+                accessToken: readString('oauth-access-token'),
+                refreshToken: readString('oauth-refresh-token'),
+                expiresAt: readExpiresAt(),
+            };
+        },
+        setTokens({accessToken, refreshToken, expiresAt} = {}) {
+            settings.set_int64('oauth-expires-at', Math.round(expiresAt ?? 0));
+            settings.set_string('oauth-refresh-token', refreshToken ?? '');
+            // Commit marker: written last (see the function comment).
+            settings.set_string('oauth-access-token', accessToken ?? '');
+        },
+        clearTokens() {
+            settings.set_string('oauth-refresh-token', '');
+            settings.set_int64('oauth-expires-at', 0);
+            // Commit marker: cleared last (see the function comment).
+            settings.set_string('oauth-access-token', '');
+        },
+    };
+}
+
 // --- helpers --------------------------------------------------------------
 
 function isNonEmptyString(value) {

@@ -27,6 +27,10 @@
 // material — they are carried here and never printed (this module has no output
 // statements at all). `user_code` is display material by design and is handed
 // to onWaiting.
+//
+// This file also owns the prefs account row's pure state→row mapping
+// (ACCOUNT_STRINGS / ACCOUNT_PHASE / accountUiModel, sprint-003 S9) because
+// prefs.js itself cannot be imported outside the prefs process.
 
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -45,6 +49,107 @@ import {
 // waiting on: a hung request must not stall the sign-in UI for the
 // session-wide 30 s network timeout (same reasoning as TokenManager).
 const DEFAULT_TIMEOUT_MS = 15000;
+
+// --- Preferences account row (sprint-003 S9) -------------------------------
+//
+// The prefs dialog cannot be imported under bare `gjs -m` (its
+// ExtensionPreferences base resolves only inside the prefs process), so the
+// plan's exact state→row mapping lives here as a pure function and
+// `tests/prefs-account-test.js` asserts it by exact string equality. `prefs.js`
+// only applies the result to its widgets.
+//
+// The strings are final and binary (sprint-003 "Prefs UI (exact strings)"; `…`
+// is U+2026). The plan's `%s` placeholders are formatted by the model:
+//   waiting, browser opened → `Approval code: <user_code>`
+//   waiting, launch failed  → `<verification_uri_complete> (code <user_code>)`
+// Both substituted values are display material (the approval URL and the user
+// code are meant for the human). The device code and every token stay out of
+// this model entirely.
+
+export const ACCOUNT_STRINGS = Object.freeze({
+    groupTitle: 'OpenCode account',
+    rowTitle: 'OpenCode account',
+    signInLabel: 'Sign in with OpenCode…',
+    signOutLabel: 'Sign out',
+    notSignedIn: 'Not signed in',
+    signedIn: 'Signed in',
+    waitingForBrowser: 'Waiting for browser…',
+    waitingForApproval: 'Waiting for approval…',
+    signInFailed: 'Sign-in failed',
+    signInTimedOut: 'Sign-in timed out',
+});
+
+// The row phases of the plan's table. `WAITING` covers both waiting rows
+// (`launchFailed` picks between them); FAILED/TIMEOUT are the two error rows.
+export const ACCOUNT_PHASE = Object.freeze({
+    SIGNED_OUT: 'signed-out',
+    WAITING: 'waiting',
+    SIGNED_IN: 'signed-in',
+    FAILED: 'failed',
+    TIMEOUT: 'timeout',
+});
+
+/**
+ * Map an account state to the row the prefs dialog shows:
+ *   {subtitle, hint, signInVisible, signInSensitive, signOutVisible}
+ *
+ * state = {phase, running?, launchFailed?, verificationUriComplete?, userCode?}
+ * - phase: one of ACCOUNT_PHASE (unknown phases fall back to the idle
+ *   signed-out row so the dialog can never end up blank).
+ * - running: the flow has started but has not reported an approval URL yet
+ *   (the device-code request is in flight). The row keeps its normal text, and
+ *   the sign-in button is already insensitive — the plan requires the button to
+ *   be insensitive while the flow runs, not only once `onWaiting` arrived.
+ * - launchFailed/verificationUriComplete/userCode: the `onWaiting` payload.
+ *
+ * `hint` is a separate value so callers can lay it out as they like (prefs
+ * shows it as a second subtitle line). Empty means "no hint".
+ */
+export function accountUiModel(state = {}) {
+    const input = state ?? {};
+    const phase = input.phase ?? ACCOUNT_PHASE.SIGNED_OUT;
+    const running = input.running === true || phase === ACCOUNT_PHASE.WAITING;
+    const base = {
+        subtitle: ACCOUNT_STRINGS.notSignedIn,
+        hint: '',
+        signInVisible: true,
+        signInSensitive: !running,
+        signOutVisible: false,
+    };
+
+    switch (phase) {
+    case ACCOUNT_PHASE.WAITING: {
+        const userCode = input.userCode ?? '';
+        if (input.launchFailed === true) {
+            return {
+                ...base,
+                subtitle: ACCOUNT_STRINGS.waitingForApproval,
+                hint: `${input.verificationUriComplete ?? ''} (code ${userCode})`,
+            };
+        }
+        return {
+            ...base,
+            subtitle: ACCOUNT_STRINGS.waitingForBrowser,
+            hint: `Approval code: ${userCode}`,
+        };
+    }
+    case ACCOUNT_PHASE.SIGNED_IN:
+        return {
+            ...base,
+            subtitle: ACCOUNT_STRINGS.signedIn,
+            signInVisible: false,
+            signInSensitive: false,
+            signOutVisible: true,
+        };
+    case ACCOUNT_PHASE.FAILED:
+        return {...base, subtitle: ACCOUNT_STRINGS.signInFailed};
+    case ACCOUNT_PHASE.TIMEOUT:
+        return {...base, subtitle: ACCOUNT_STRINGS.signInTimedOut};
+    case ACCOUNT_PHASE.SIGNED_OUT:
+    default:
+        return base;
+    }
+}
 
 /**
  * Sign-in flow of the Console device grant.
