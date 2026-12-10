@@ -16,6 +16,11 @@ const WINDOW_KEYS = ['rolling', 'weekly', 'monthly'];
 export const CONSUMED_WARN_PCT = 70;
 export const CONSUMED_CRIT_PCT = 90;
 
+// Ceiling for the consecutive-failure poll backoff (sprint-004 decision 10):
+// no matter how long an outage lasts, the extension keeps retrying at least
+// every 30 minutes.
+export const BACKOFF_MAX_MS = 30 * 60 * 1000;
+
 // Display labels for the three limit windows (sprint-004 decision 5).
 const WINDOW_LABELS = {
     rolling: '5-hour',
@@ -266,6 +271,26 @@ export function tooltipText(model, nowMs) {
         return null;
     return `Tightest limit — ${tightest.label}: ${tightest.percent}% used · ` +
         `resets in ${formatCountdown(tightest.resetsAt, nowMs)}`;
+}
+
+/**
+ * Delay before the next poll after `failCount` consecutive failed fetches:
+ *   min(pollingIntervalMs × 2^(failCount-1), BACKOFF_MAX_MS)
+ * The FIRST failure keeps the base interval (one blip must not slow polling),
+ * the second doubles it, the third quadruples it, and the 30-minute ceiling
+ * caps the growth. `failCount` 0 (no failures) is the base interval too.
+ * `Retry-After` is deliberately not read: the server behaviour is unverified
+ * and must not become an invented contract (sprint-004 decision 10).
+ */
+export function backoffDelayMs(pollingIntervalMs, failCount) {
+    const interval = Number.isFinite(pollingIntervalMs) && pollingIntervalMs > 0
+        ? pollingIntervalMs
+        : 0;
+    const failures = Number.isFinite(failCount)
+        ? Math.max(0, Math.floor(failCount))
+        : 0;
+    return Math.min(interval * Math.pow(2, Math.max(0, failures - 1)),
+        BACKOFF_MAX_MS);
 }
 
 // A rate-limited window outranks a non-rate-limited one; within the same

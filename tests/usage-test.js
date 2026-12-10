@@ -18,6 +18,8 @@ import {
     consumptionLevel,
     tightestWindow,
     tooltipText,
+    backoffDelayMs,
+    BACKOFF_MAX_MS,
 } from '../extension/lib/usage.js';
 
 // Fixed clock for formatCountdown (sprint-002 S1 contract).
@@ -314,5 +316,41 @@ check('tooltipText-missing-model-null',
     tooltipText(null, NOW), null);
 check('tooltipText-empty-model-null',
     tooltipText({}, NOW), null);
+
+// --- sprint-004 S9: consecutive-failure poll backoff (pure table) ---
+//
+// backoffDelayMs(pollingIntervalMs, failCount) =
+//   min(interval × 2^(failCount-1), 30 min)
+// The first failure keeps the base interval; growth only starts with the
+// second consecutive failure. `Retry-After` is never read (decision 10).
+
+const POLL_5MIN = 300000;
+const POLL_1MIN = 60000;
+
+check('backoff-cap-30min', BACKOFF_MAX_MS, 1800000);
+check('backoff-0-failures-base', backoffDelayMs(POLL_5MIN, 0), POLL_5MIN);
+check('backoff-1-failure-base', backoffDelayMs(POLL_5MIN, 1), POLL_5MIN);
+check('backoff-2-failures-2x', backoffDelayMs(POLL_5MIN, 2), 600000);
+check('backoff-3-failures-4x', backoffDelayMs(POLL_5MIN, 3), 1200000);
+// 4 failures would be 8× = 40 min: the 30-minute ceiling wins.
+check('backoff-4-failures-capped', backoffDelayMs(POLL_5MIN, 4), BACKOFF_MAX_MS);
+check('backoff-5-failures-capped', backoffDelayMs(POLL_5MIN, 5), BACKOFF_MAX_MS);
+check('backoff-10-failures-capped', backoffDelayMs(POLL_5MIN, 10), BACKOFF_MAX_MS);
+// The fastest allowed cadence (60 s) grows further before saturating:
+// 16× = 16 min is still under the cap, 32× = 32 min is not.
+check('backoff-1min-2-failures-2x', backoffDelayMs(POLL_1MIN, 2), 120000);
+check('backoff-1min-5-failures-16x', backoffDelayMs(POLL_1MIN, 5), 960000);
+check('backoff-1min-6-failures-capped', backoffDelayMs(POLL_1MIN, 6), BACKOFF_MAX_MS);
+check('backoff-1min-10-failures-capped', backoffDelayMs(POLL_1MIN, 10), BACKOFF_MAX_MS);
+// Exact cap boundary: 225000 × 8 lands exactly on the ceiling.
+check('backoff-exact-cap-boundary', backoffDelayMs(225000, 4), 1800000);
+check('backoff-just-below-cap', backoffDelayMs(225000, 3), 900000);
+// Reset semantics: back to the base interval the moment a streak ends.
+check('backoff-reset-to-base', backoffDelayMs(POLL_5MIN, 0), POLL_5MIN);
+check('backoff-reset-monotonic-step', backoffDelayMs(POLL_5MIN, 1), POLL_5MIN);
+// Defensive inputs: no negative/NaN growth, no NaN delay.
+check('backoff-negative-failures-base', backoffDelayMs(POLL_5MIN, -3), POLL_5MIN);
+check('backoff-nan-failures-base', backoffDelayMs(POLL_5MIN, NaN), POLL_5MIN);
+check('backoff-zero-interval', backoffDelayMs(0, 5), 0);
 
 console.log('ALL PASS');

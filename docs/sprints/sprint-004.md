@@ -667,16 +667,16 @@ end-to-end retry.
 
 **Acceptance criteria:**
 
-- [ ] `gjs -m tests/usage-test.js` green with the `backoffDelayMs` table.
-- [ ] Harness (fixture `/usage` scripted 500, 500, 200): the armed timer
+- [x] `gjs -m tests/usage-test.js` green with the `backoffDelayMs` table.
+- [x] Harness (fixture `/usage` scripted 500, 500, 200): the armed timer
       delay (Eval the stored next-fire timestamp delta) is 1×, 2× the
       polling interval, then back to base after the `ok`; a 429 counts like
       a 500; a `network-error` (client at `127.0.0.1:1`) counts too.
-- [ ] Offline grace: with the fixture down and a cached model, the popup
+- [x] Offline grace: with the fixture down and a cached model, the popup
       shows `Network error` / `Showing last data` with the last bars
       (byte-identical fills/suffixes to the ok render — sprint-002
       contract), and nothing crashes on popup-open during backoff.
-- [ ] `disable()` leaves no timer source (inventory + `find_source_by_id`).
+- [x] `disable()` leaves no timer source (inventory + `find_source_by_id`).
 
 **Verification (runnable):** `gjs -m tests/usage-test.js`; harness
 `/tmp/opencode/m4-s9/` (S2 shape + `find_source_by_id` timer probes).
@@ -2023,5 +2023,200 @@ keys snapshotted and restored):**
    `s8-errors-{1..5}.txt`, `fixture.log`, `shell.log`,
    `real-enabled-{before,after}.txt`. Scripts stay in `/tmp` (never in
    `scripts/`).
+
+**Blockers:** none.
+
+### S9 — Backoff on 429/5xx/network-error + graceful offline (2026-12-11)
+
+**Status: done.** Three files touched, nothing else: `extension/lib/usage.js`
+(`backoffDelayMs` + `BACKOFF_MAX_MS`, additive), `extension/extension.js` (the
+poll source is now a one-shot re-armed per fetch, plus the failure counter) and
+`tests/usage-test.js` (19 new assertions). No schema / prefs / CSS / other `lib/`
+changes; `lib/client.js`, `lib/keys.js`, `lib/oauth.js` untouched. Zero live
+`opencode.ai` traffic: all 32 `/usage` GETs in the run went to the loopback
+fixture, TREQ=0, RREQ=0, `grep -c 'opencode\.ai' shell.log` = 0; the
+transport-failure case used `127.0.0.1:1` (closed port, no packet leaves the
+host).
+
+**What landed**
+
+1. `lib/usage.js` (still zero `gi://`, zero logging):
+   `backoffDelayMs(pollingIntervalMs, failCount)` =
+   `min(interval × 2^max(0, failCount-1), BACKOFF_MAX_MS)` with
+   `BACKOFF_MAX_MS = 30 × 60 × 1000` exported. `failCount` 0 and 1 both give the
+   base interval (the first failure keeps the cadence; growth starts with the
+   second consecutive failure), `FAILS` then quadruple per step, the ceiling
+   caps it. Negative/NaN inputs degrade to the base interval (no NaN delay), a
+   0/negative interval yields 0. **`Retry-After` is never read** (comment-aware
+   grep clean).
+2. `extension.js` poll source: it was one repeating
+   `GLib.timeout_add_seconds` + `SOURCE_CONTINUE`; it is now **one one-shot per
+   tick** (`timeout_add_seconds` + `SOURCE_REMOVE`, re-armed each fetch) because
+   the delay itself changes with the failure count. `_armTimer()` keeps its job
+   (recompute the base interval from the clamped `polling-interval` on enable /
+   `changed::polling-interval`) and hands off to `_armNextPoll()`, which computes
+   `backoffDelayMs(base, _consecutiveFailures)`, stores the mirrors and arms the
+   source. `_pollAttempt()` is exactly the timer callback body (fetch →
+   re-arm), so the harness can drive a real tick without waiting.
+3. `_recordFetchOutcome(kind, httpStatus)`, called from every result branch of
+   `_refresh()` (the `resolveKey` `errorKind` branch, the `key === null` branch,
+   the S8 forced-refresh-failure branch and the final result): `ok` → 0,
+   `network-error` or `http-error` with 429/≥500 → +1, **everything else resets
+   to 0** (none / auth-expired / entitlement / bad-payload are terminal states
+   whose remedy is user action; backing off on them would only delay the fix).
+   Whenever the count changes the armed source is re-armed, so the effective
+   delay is always `backoffDelayMs(base, count)` — growth from a poll tick *or*
+   a popup-open refresh, and an immediate return to the base cadence as soon as
+   the streak ends. One `ok` therefore also shortens an armed 30-minute wait.
+4. `_fetchCount` / `_lastFetchAt` keep their S7/S8 meaning (one increment per
+   resolution; the S8 retry still counts +1) — the failure counter is a
+   separate field, so the popup-open throttle is untouched. Popup-open refresh
+   keeps the existing 60 s throttle and is **allowed** during backoff exactly as
+   decision 10 says; it also needs no "bypass" because it never consults the
+   timer.
+5. Mirrors (Eval-only, production never reads them): `_consecutiveFailures`,
+   `_nextPollDelayMs`, `_nextPollAtMs` on the extension and on the indicator;
+   `_clearTimer()` zeroes the delay mirrors and `disable()` resets the counter, so
+   the torture snapshots read `0/0` after teardown. Inventory: **1 poll source
+   + 1 tooltip one-shot, 7 connects / 7 disconnects** (unchanged from S4–S8);
+   `disable()` stays synchronous.
+6. No new strings: the offline state is the existing keep-or-zero
+   `Network error` / `Showing last data` row with the cached bars, and 5xx/429
+   keep `Service error` / `HTTP <status>`.
+
+**Verification (headless fresh-process harness `/tmp/opencode/m4-s9/`, final run
+`run-final2.log` → inner `s9-output.log`, **218 PASS / 0 FAIL**,
+`HARNESS-FAILS=0`; A9 wrapper — isolated `DCONF_PROFILE=user-db:m4s9` set
+outside `dbus-run-session`, real `enabled-extensions` + the seven extension keys
+snapshotted and restored `UNCHANGED`):**
+
+1. Static: `node --check` OK (`extension.js`, `prefs.js`, `lib/usage.js`, the
+   test file); `glib-compile-schemas --strict` OK; comment-aware async-disable
+   grep empty (`SYNC-DISABLE-OK`); inventory `connects=7 disconnects=7`,
+   `poll-sources=1`, `SOURCE_CONTINUE=0` (`ONE-SHOT-POLL-OK`); logging inventory
+   still the two uuid lifecycle lines; `lib/usage.js` still `gi://`- and
+   logging-free (`PURE-OK`); wiring proof `BACKOFF-WIRED-OK`; no `Retry-After`
+   read outside comments (`NO-RETRY-AFTER-OK`).
+2. Pure: `gjs -m tests/usage-test.js` → `ALL PASS`, 93 assertions (19 new;
+   all 74 pre-existing untouched-green): `backoff-cap-30min`,
+   `backoff-{0,1}-failures-base`, `backoff-{2,3}-failures-{2x,4x}`,
+   `backoff-{4,5,10}-failures-capped`, the 60 s-floor rows
+   (`2x`,`16x`,`32x`-capped), `backoff-exact-cap-boundary` (225000 × 8 =
+   the ceiling), `backoff-just-below-cap`, `backoff-reset-to-base`,
+   `backoff-reset-monotonic-step`, and the defensive
+   `negative/nan/zero-interval` rows.
+3. **Acceptance table, measured from the armed source itself** — the harness
+   reads `GLib.MainContext.default().find_source_by_id(st._timerId)
+   .get_ready_time()` (monotonic µs) and asserts the delta *and* the
+   `_nextPollDelayMs` mirror. Base = 60 s (schema floor):
+
+   | Consecutive failures | effective delay | measured ready delta | streak in the run |
+   |---|---|---|---|
+   | 0 (ok) | 60 s | 60 340 / 60 094 ms | A, B, C4, E-recover, H, I-recover |
+   | 1 | 60 s | 60 088 / 59 589 ms | C1, D1 (429), F1 |
+   | 2 | 120 s | 119 423 / 119 845 ms | C2, D2 (429 then 500), F2 |
+   | 3 | 240 s | 239 755 / 240 238 ms | C3, E (transport), I manual |
+   | 4 | 480 s | 480 054 ms | F4 |
+   | 5 | 960 s | 959 445 ms | F5 |
+   | 6 | **1800 s (cap)** | 1 799 843 ms | F6 |
+
+   C4 = the `ok` after `500 500 500` → count 0 and the delay back to 60 s with
+   `UREQ` delta exactly 4. D proves a 429 counts like a 500 *and* that the
+   streak is consecutive (429 then 500 → 2). E proves a transport failure counts
+   (streak 3 → 4×) with **zero** fixture requests for that attempt.
+4. **Real timer tick (H):** with the source armed at 60 s the harness waited for
+   an actual fire → exactly one new fixture GET, fetchCount +1, state still
+   `ok`, re-armed at 60 s with a **fresh** source id and a ready delta of
+   59 400 ms. So the one-shot + re-arm path is proven live, not only by seam
+   calls.
+5. **Offline grace (E + I):** with the cached model and the endpoint
+   unreachable, the popup renders `Network error` / `Showing last data` with
+   fills/suffixes **byte-identical** to the ok render (`["width: 1em", "width:
+   2em", "width: 3em"]` / `["10% used", "20% used", "30% used"]`), the icon back
+   to `system-status-icon`, `itemCount` 6 (two status rows + three bars +
+   Preferences). Opening the popup during backoff is harmless: `menuOpen=true`,
+   **no fetch** (60 s throttle, `UREQ` delta 0), the armed source and the
+   counter unchanged. Resetting the throttle clock through `_lastFetchAt`
+   (harness-only state poke) and reopening proves a **manual refresh is allowed
+   during backoff**: exactly one attempt goes out, it fails (transport), the
+   streak grows to 3 and the armed delay to 240 s — still no crash, menu open,
+   offline row intact.
+6. **Toggle isolation (G):** with a 30-minute backoff armed (streak 6) and an ok
+   render restored through the render seam, `show-consumption false` → suffixes
+   `90% left/80% left/70% left` with `UREQ` delta **0**, `fetchCount` unchanged,
+   `timerId` unchanged, `consecutiveFailures/nextPollDelayMs` still `6/1800000`;
+   back to `true` → `10% used/20% used/30% used` with the same assertions. The
+   presentation path never touches the backoff.
+7. **Teardown ×5 with a grown backoff armed** (2 consecutive 500s per lifetime →
+   120 s armed): every post-disable snapshot has `indicatorPresent=false`,
+   `timerId` and all eight handler ids `null`, `tooltipTimeoutId` null, tooltip
+   destroyed, `client/cancellable/settings/indicator/tokenManager/tokenStore=null`,
+   `actorSweep=[]`, counters `0/0`; `find_source_by_id(savedId)` → **GONE**
+   each iteration; `GetExtensionErrors` → `(@as [],)` each iteration;
+   `TORTURE-FAIL-DELTA=0`, **`JS ERROR` count 0**.
+8. Regression: `usage` (93), `keys` (65), `oauth` (67), `oauth-manager` (121),
+   `signin` (97), `prefs-account` (105) → `ALL PASS` (6/6); `./scripts/pack.sh`
+   → `OK: zip audit passed` (all five `lib/*.js` + `extension.js`, nothing from
+   `tests/`); redaction-safe scan `LEAKCOUNT patterns=4 hits=0`; the dummy key
+   literal appears 0× in `shell.log`, 0× in `fixture.log` and 0× in the journal;
+   real `enabled-extensions` **UNCHANGED**; real extension keys untouched
+   (`''`/`''`/`int64 0`, `api-key ''`, `key-auto-detect true`,
+   `polling-interval 300`, `show-consumption true`).
+9. **S8 cross-check:** the sprint-004 S8 harness was re-run unchanged against
+   this code (`/tmp/opencode/m4-s9/s8-crossrun.log`) → **177 PASS / 0 FAIL**,
+   `TORTURE-FAIL-DELTA=0`, JS ERROR 0, `TREQ=11 / UREQ=21 / RREQ=0` (loopback),
+   0 `opencode.ai` strings. The 401→forced-refresh→one-retry path is intact and
+   the new counter calls did not disturb its traffic or row strings.
+
+**Notes for the following tasks / planner**
+
+1. **Table wording for the docs:** with the plan's formula the *first* failure
+   keeps the base interval and the 2^n growth starts at the second one. With the
+   default 5-minute interval the 30-minute cap is already reached at **4**
+   consecutive failures (8 × 5 min = 40 min), with the 60 s floor at **6**.
+   If the user-facing description ever says "doubles from the first failure",
+   that would be a behaviour change; the shipped table is the plan's.
+2. **Terminal states reset the counter (flagged).** The plan note 1 says
+   "`failCount` = consecutive non-`ok` fetches"; growth is applied only to
+   transport failures and 429/5xx, and 401/403/bad-payload/no-key reset it to 0.
+   Rationale: those need a user action, and polling faster or slower neither
+   helps; the rows already carry the remedy. If the planner wants the literal
+   "every non-ok counts" rule, it is a one-line change plus a test-row change —
+   no data-shape impact.
+3. **Manual (popup-open) failures also reshape the armed delay.** Because the
+   counter and the armed source are kept in step, a manual failure during
+   backoff grows the next delay immediately (measured: streak 3 → 240 s). The
+   alternative (only poll ticks re-arm) leaves a stale armed delay; flagged as a
+   deliberate choice, easily reversed if the planner prefers strict separation.
+4. **Instrument for "the armed delay":** use
+   `find_source_by_id(st._timerId).get_ready_time()` (monotonic µs, verified on
+   GLib 2.78) rather than the wall-clock `_nextPollAtMs` mirror; the harness
+   does both. `timeout_add_seconds` is coalesced — deltas measured 59.4–60.3 s
+   for a 60 s arm, so any assertion needs ±2 s tolerance (S12 torture can reuse
+   the helper).
+5. **For S11 line 9 (offline live check):** the visible recovery path is a
+   popup open (throttled 60 s) or the next tick, which can be up to 30 minutes
+   after a long outage. An "next try in …" hint remains the sprint risk-6
+   strings decision — not added.
+6. **For S12's torture:** `disable()` proves a clean sweep with a grown backoff
+   armed (this task), so the consolidated 5× run can reuse the `s9-tort-*`
+   assertions verbatim; the poll source is the only long-lived timer besides the
+   tooltip one-shot, and both are removed.
+7. **CHANGELOG** still has no M4 entries (S9 is user-visible: recovery after an
+   outage is now spaced out) — planner/S12 item, not in the coder's write set.
+8. **One extra harness observation, no product impact:** the S2 note-4 rule
+   (the display toggle does nothing while an error row is shown) means the
+   toggle-during-backoff proof needs an ok state; the harness restores one
+   through the render seam (`i._renderUsage(i._lastModel)`) *without* clearing
+   the counter — which also documents that seam renders do not touch the
+   backoff. S11 can fold that into the manual matrix if useful.
+9. Harness evidence (`/tmp/opencode/m4-s9/`): `run-final2.log` (outer, 218 PASS),
+   `s9-output.log` (inner), `s9-results.txt`, `s9-wiring.txt`,
+   `s9-inventory.txt`, `s9-logging.txt`, `s9-leakcheck.log`, `pack.log`,
+   `reg-*.out`, `s9-00-initial.json` … `s9-15-i-recover.json`,
+   `s9-14b-i-manual.json`, `s9-tort-{1..5}-{en,dis}.json`,
+   `s9-tort-{1..5}-timer.raw`, `s9-errors-{1..5}.txt`, `fixture.log`,
+   `shell.log`, `s8-crossrun.log`, `real-enabled-{before,after}.txt`. Scripts
+   stay in `/tmp` (never in `scripts/`).
 
 **Blockers:** none.

@@ -18,6 +18,7 @@ import {
     makeGsettingsTokenStore,
 } from './lib/oauth.js';
 import {
+    backoffDelayMs,
     barDisplay,
     consumptionLevel,
     fillWidthStyle,
@@ -170,6 +171,13 @@ export default class OpenCodeLimitsExtension extends Extension {
         this._statusPrimary = null;
         this._statusHint = null;
         this._pollInterval = 0;
+        // Consecutive-failure counter for the poll backoff (sprint-004 S9):
+        // growth applies to transport/429/5xx failures only and any successful
+        // fetch resets it. `_nextPollDelayMs` is the effective delay the armed
+        // source uses (a harness mirror; production never reads it).
+        this._consecutiveFailures = 0;
+        this._nextPollDelayMs = 0;
+        this._nextPollAtMs = 0;
         this._timerId = null;
         this._settingsChangedId = null;
         this._apiKeyChangedId = null;
@@ -379,6 +387,9 @@ export default class OpenCodeLimitsExtension extends Extension {
 
         this._inFlight = false;
         this._pollInterval = 0;
+        this._consecutiveFailures = 0;
+        this._nextPollDelayMs = 0;
+        this._nextPollAtMs = 0;
         this._rows = [];
         this._lastModel = null;
         this._lastFetchAt = 0;
@@ -421,11 +432,41 @@ export default class OpenCodeLimitsExtension extends Extension {
             MIN_POLL_INTERVAL, this._settings.get_int('polling-interval'));
         this._pollInterval = interval;
         this._indicator._pollInterval = interval;
+        this._armNextPoll();
+    }
+
+    // Arm the one-shot poll source for the effective delay: the configured
+    // interval grown exponentially by the consecutive-failure count and capped
+    // at BACKOFF_MAX_MS (sprint-004 S9 / decision 10). A one-shot (rather than
+    // a repeating source) because the delay itself changes with every
+    // resolution; `_pollAttempt` re-arms after each fetch. `Retry-After` is
+    // never read (unverified contract).
+    _armNextPoll() {
+        if (!this._settings || !this._indicator)
+            return;
+        this._clearTimer();
+        const delayMs = backoffDelayMs(
+            this._pollInterval * 1000, this._consecutiveFailures);
+        this._nextPollDelayMs = delayMs;
+        this._nextPollAtMs = Date.now() + delayMs;
+        const seconds = Math.max(1, Math.round(delayMs / 1000));
         this._timerId = GLib.timeout_add_seconds(
-            GLib.PRIORITY_DEFAULT, interval, () => {
-                this._refresh().catch(() => {});
-                return GLib.SOURCE_CONTINUE;
+            GLib.PRIORITY_DEFAULT, seconds, () => {
+                this._timerId = null;
+                this._pollAttempt().catch(() => {});
+                return GLib.SOURCE_REMOVE;
             });
+        this._syncDebug();
+    }
+
+    // One poll tick: fetch, then re-arm from the fresh failure count. A tick
+    // that lands while another refresh is already in flight re-arms at once;
+    // that refresh updates the count for the following tick. After disable()
+    // both steps are no-ops (liveness guards), so a late continuation cannot
+    // resurrect a source.
+    async _pollAttempt() {
+        await this._refresh().catch(() => {});
+        this._armNextPoll();
     }
 
     _clearTimer() {
@@ -433,6 +474,8 @@ export default class OpenCodeLimitsExtension extends Extension {
             GLib.source_remove(this._timerId);
             this._timerId = null;
         }
+        this._nextPollDelayMs = 0;
+        this._nextPollAtMs = 0;
     }
 
     // --- Panel tooltip (sprint-004 S4) -------------------------------------
@@ -585,12 +628,43 @@ export default class OpenCodeLimitsExtension extends Extension {
     }
 
     // Refresh-on-open with a one-minute throttle; a running fetch always wins.
+    // Allowed during backoff on purpose: opening the popup is explicit user
+    // intent, and the throttle is the floor (sprint-004 decision 10).
     _maybeRefresh() {
         if (this._inFlight)
             return;
         if (Date.now() - this._lastFetchAt < REFRESH_THROTTLE_MS)
             return;
         this._refresh().catch(() => {});
+    }
+
+    // Consecutive-failure accounting for the poll backoff (sprint-004 S9).
+    // Only transient failures grow it: a transport failure or a 429/5xx
+    // response. Everything else resets it — an `ok` because the outage ended,
+    // and the terminal states (no key, 401, 403 entitlement, unparseable 200
+    // payload) because exponential backoff would only delay the user's own
+    // fix; those rows already have their own remedy text. Whenever the count
+    // changes the armed source is kept in step, so the effective poll delay is
+    // always backoffDelayMs(base, count): growth on a failure (including a
+    // manual popup-open fetch) and the base cadence again as soon as the
+    // streak ends.
+    _recordFetchOutcome(kind, httpStatus) {
+        let failures;
+        if (kind === 'ok') {
+            failures = 0;
+        } else if (kind === 'network-error' ||
+            (kind === 'http-error' && Number.isFinite(httpStatus) &&
+                (httpStatus === 429 || httpStatus >= 500))) {
+            failures = this._consecutiveFailures + 1;
+        } else {
+            failures = 0;
+        }
+        const changed = failures !== this._consecutiveFailures;
+        this._consecutiveFailures = failures;
+        if (this._indicator)
+            this._indicator._consecutiveFailures = failures;
+        if (changed)
+            this._armNextPoll();
     }
 
     // Resolve the key, fetch, render. The indicator captured at entry is the
@@ -633,6 +707,8 @@ export default class OpenCodeLimitsExtension extends Extension {
             // auto-detected sources (it would switch identity silently), so
             // its failure is its own popup row, not "No API key configured".
             if (errorKind !== undefined) {
+                this._recordFetchOutcome(
+                    errorKind === 'network-error' ? 'network-error' : 'auth-expired');
                 this._renderError(
                     errorKind === 'network-error' ? 'network-error' : 'auth-expired',
                     source);
@@ -640,6 +716,7 @@ export default class OpenCodeLimitsExtension extends Extension {
             }
 
             if (key === null) {
+                this._recordFetchOutcome('none');
                 this._renderError('none', source);
                 return;
             }
@@ -667,6 +744,10 @@ export default class OpenCodeLimitsExtension extends Extension {
                     // the network row — the existing strings, no new ones.
                     this._fetchCount += 1;
                     this._lastFetchAt = Date.now();
+                    this._recordFetchOutcome(
+                        refreshed.kind === 'network-error'
+                            ? 'network-error'
+                            : 'auth-expired');
                     this._renderError(
                         refreshed.kind === 'network-error'
                             ? 'network-error'
@@ -681,6 +762,7 @@ export default class OpenCodeLimitsExtension extends Extension {
 
             this._fetchCount += 1;
             this._lastFetchAt = Date.now();
+            this._recordFetchOutcome(result.kind, result.httpStatus);
             if (result.kind === 'ok')
                 this._renderUsage(result.usage, source);
             else
@@ -893,5 +975,9 @@ export default class OpenCodeLimitsExtension extends Extension {
         ind._fetchCount = this._fetchCount;
         ind._state = this._state;
         ind._pollInterval = this._pollInterval;
+        // S9 backoff mirrors (harness reads the effective delay / armed time).
+        ind._consecutiveFailures = this._consecutiveFailures;
+        ind._nextPollDelayMs = this._nextPollDelayMs;
+        ind._nextPollAtMs = this._nextPollAtMs;
     }
 }
