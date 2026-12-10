@@ -35,8 +35,10 @@ echo "OK: checkout schema compiled ($EXT_DIR/schemas/gschemas.compiled)"
 # lib/ ships only when it has content: an empty --extra-source=lib would leak
 # a bare lib/ directory entry into the zip (and M2 will fill lib/ with code).
 LIB_SHIPPED=0
+LIB_HAS_FILES=0
 PACK_ARGS=(--force --out-dir="$OUT_DIR")
 if [ -d "$EXT_DIR/lib" ] && [ -n "$(find "$EXT_DIR/lib" -type f -print -quit)" ]; then
+    LIB_HAS_FILES=1
     PACK_ARGS+=(--extra-source=lib)
     LIB_SHIPPED=1
 fi
@@ -100,6 +102,25 @@ if [ -n "$unexpected" ]; then
     die "zip audit: unexpected entries (docs/, scripts/, editor droppings and other junk must not ship):$unexpected"
 fi
 
+# extension.js imports ./lib/*.js as ES modules, so a lib/ file that does not
+# reach the zip only fails at runtime inside the shell. --extra-source=lib is
+# the sole shipping path; the required-entry list above cannot see inside it,
+# hence this tree-vs-zip check. It keys off the tree (not the pack flag), so a
+# disabled --extra-source=lib fails here too. Derived from the tree, not
+# hardcoded, so new modules are covered automatically.
+if [ "$LIB_HAS_FILES" = 1 ]; then
+    lib_missing=""
+    while IFS= read -r relpath; do
+        grep -qxF "lib/$relpath" <<< "$LISTING" || lib_missing="$lib_missing
+  - lib/$relpath"
+    done < <(cd "$EXT_DIR/lib" && find . -type f -printf '%P\n' | LC_ALL=C sort)
+    if [ -n "$lib_missing" ]; then
+        echo "zip contents:"
+        echo "$LISTING"
+        die "zip audit: lib/ files missing from the zip (--extra-source=lib must ship the whole module tree):$lib_missing"
+    fi
+fi
+
 if grep -qxF 'schemas/gschemas.compiled' <<< "$LISTING"; then
     echo "note: schemas/gschemas.compiled is present in the zip (optional)"
 else
@@ -107,6 +128,9 @@ else
 fi
 if [ "$LIB_SHIPPED" = 1 ]; then
     echo "note: lib/ shipped via --extra-source=lib"
+    echo "warning: plain 'gnome-extensions pack extension/' omits lib/ and"
+    echo "         produces a zip that cannot load (ES module imports);"
+    echo "         ./scripts/pack.sh is the supported packaging path."
 else
     echo "note: lib/ not shipped (extension/lib/ absent or empty)"
 fi
@@ -115,7 +139,9 @@ echo "OK: zip audit passed (${#REQUIRED[@]} required entries present, nothing un
 echo ""
 echo "Zip: $ZIP"
 echo "Install it with:"
+echo "  rm -f ~/.local/share/gnome-shell/extensions/$UUID   # unlink the dev symlink FIRST"
 echo "  gnome-extensions install --force --print-uuid $ZIP"
 echo "  gnome-extensions enable $UUID"
-echo "Note: installing the zip replaces the dev symlink; restore it with"
-echo "  ./scripts/install-dev.sh"
+echo "Note: do not install the zip over the dev symlink: gnome-extensions 51.1"
+echo "empties the symlink target (your checkout!) before replacing the link."
+echo "Restore the dev symlink afterwards with:  ./scripts/install-dev.sh"

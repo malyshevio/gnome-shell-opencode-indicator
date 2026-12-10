@@ -819,11 +819,11 @@ expected: no code change, the S7-non-empty-gate flips on by itself)
 
 **Acceptance criteria:**
 
-- [ ] `./scripts/pack.sh` exits 0 with `lib/ shipped` and the audit passing.
-- [ ] The `dist/` zip contains exactly the 5 required entries plus
+- [x] `./scripts/pack.sh` exits 0 with `lib/ shipped` and the audit passing.
+- [x] The `dist/` zip contains exactly the 5 required entries plus
       `lib/*.js` (3 files) and optional `schemas/gschemas.compiled` —
       nothing unexpected (audit green).
-- [ ] The zip installs + enables + shows live bars + disables cleanly in the
+- [x] The zip installs + enables + shows live bars + disables cleanly in the
       throwaway shell; dev symlink restored afterwards (`RESTORE-OK`).
 
 **Verification (runnable):**
@@ -1485,5 +1485,96 @@ Log watching throughout (real session, read-only):
   prefs (timer re-arms without a fetch), and disable/enable from
   Extensions (no errors, no stray timer). Harness cannot click the panel,
   so those click-level checks stay manual.
-- S7: _pending_
+- S7: done. Packaging for M2. **Code: `scripts/pack.sh` only** (two audit
+  additions + output text; `extension/`, `tests/`, README, research untouched).
+  (1) The expected no-op held: the S7-non-empty gate flipped on by itself —
+  `--extra-source=lib` is applied because `extension/lib/` is non-empty, and
+  the existing whitelist already accepts `lib/*`. (2) **Negative-check gap
+  found and closed** (the plan did not anticipate it): the required-entry list
+  and whitelist can see `lib/*` entries but never *require* them, so a module
+  that silently fails to ship would pass the old audit. Added a minimal,
+  dynamic tree-vs-zip check: every file under `extension/lib/` must appear as
+  `lib/<relpath>` in the zip (gated on the tree, not on `LIB_SHIPPED`, so a
+  disabled `--extra-source=lib` also fails). No hardcoded module list, so
+  future `lib/` files are covered automatically. (3) Plain-pack behaviour is
+  now recorded in the script output itself (a `warning:` line: plain
+  `gnome-extensions pack extension/` omits `lib/` and produces a zip that
+  cannot load; `./scripts/pack.sh` is the supported path) and the install
+  reminder was corrected (see finding A). **Verification (throwaway headless
+  fresh-process harness, `/tmp/opencode/s7/`, final green run `run2.log`;
+  user session untouched; `HARNESS-FAILS=0`):**
+  (1) `./scripts/pack.sh` → exit 0, `note: lib/ shipped via --extra-source=lib`,
+  the plain-pack warning, `OK: zip audit passed (5 required entries present,
+  nothing unexpected)` (`pack.log`). (2) Zip listing (`zip-listing.txt`,
+  `ENTRYCOUNT 10`, `ZIPSET-OK`): `metadata.json`, `extension.js`, `prefs.js`,
+  `stylesheet.css`, the schema XML, `schemas/` dir entry, `lib/` dir entry,
+  `lib/{usage,keys,client}.js`; `UNEXPECTED none`, `MISSING-LIB none`, no
+  `tests/`, no editor droppings, no `gschemas.compiled` (optional; install
+  auto-compiles). (3) **Negative checks, both loud** (`neg-flag/`,
+  `neg-shim/`): (a) the classic bug — `--extra-source=lib` removed from a
+  repo copy's `pack.sh` (patch in `neg-flag/patch.txt`) → exit 1,
+  `FAIL: zip audit: lib/ files missing from the zip (…)`; (b) a PATH shim
+  that runs the real packer and then silently deletes `lib/keys.js` from the
+  zip → exit 1 with `- lib/keys.js` in the failure list. (4) Plain pack
+  evidence (`plainpack/`): `gnome-extensions pack --out-dir=… extension/`
+  exits 0 but the zip lists 5 source entries + `schemas/` and **no `lib/`** —
+  accepted for M2, `PLAIN-PACK-OMITS-LIB`; README's "plain pack must work"
+  line is stale (planner-owned, not edited) → planner note (b). (5) **Zip
+  install smoke from the installed copy** (`inner.log`, `s7-zip-*.json`,
+  `s7-errors-*.txt`, `installed-lib.txt`, screenshot `s7-zip-popup.png`):
+  installed `dist/` zip in the throwaway session, started a fresh headless
+  shell, `enable` exit 0; Eval shows `dir =
+  /home/god/.local/share/gnome-shell/extensions/<uuid>` (a real dir, not the
+  symlink — the shell really loaded the installed copy and its `./lib/*.js`
+  ESM imports; `installed lib/` = real files identical to the repo modules,
+  no symlinks), `state {kind:"ok", source:"auth-json"}`, `fetchCount 1`,
+  live percents 0/50/75, fills `10em/5em/2.5em`, suffixes
+  `100%/50%/25% left`, countdowns `resets in 4h 8m / 3d 13h / 2d 22h`, item
+  count 4, timer armed; `GetExtensionErrors (@as [],)` while enabled; popup
+  screenshot shows the three live bars + Preferences; `disable` exit 0 →
+  `indicatorPresent=false`, `stateObj._indicator=null`, `timerId=null`,
+  errors still `(@as [],)`, shell log `JS ERROR` count 0 (`opencode-limits`
+  lines 2 = enable/disable pairs). Dev symlink restored afterwards:
+  `RESTORE-OK` + `ls -l` shows the symlink to the checkout. (6) Hygiene:
+  redaction-safe leak count `LEAKCOUNT patterns=4 hits=0` over all S7 logs,
+  JSON/raw Eval payloads and listings; `journal dummy-s7 count: 0`; pure
+  regressions `tests/usage-test.js` and `tests/keys-test.js` both
+  `ALL PASS`. Settings left as found (`api-key` empty, `key-auto-detect`
+  true, `polling-interval` 300). Live traffic this task: 2 one-shot `/usage`
+  requests in the final smoke run (startup auto-enable + explicit enable).
+  **Finding A — dangerous install behaviour, read this:** installing a zip
+  while the extension dir is the dev **symlink** emptied the symlink's target
+  (the repo's `extension/`, all 8 files) and then failed
+  (`Can't recursively copy directory`, exit 2) on `gnome-extensions` 51.1.
+  This contradicted S7-of-sprint-001's "install replaces the symlink" note and
+  the plan's step-3 wording; the first smoke run hit it and the checkout was
+  restored **byte-identically** from this task's `dist/` zip (8/8 content
+  comparisons `SAME`, `gschemas.compiled` recompiled, symlink restored, repo
+  file count 9, real session unaffected: 0 `JS ERROR` since). The failure is
+  reproducible in isolation (`/tmp/opencode/s7/xdgtest`, `xdgtest2` with
+  `XDG_DATA_HOME` in temp: 9 target files → 0 after install, exit 2, symlink
+  gone). Mitigation shipped in `pack.sh` output: **unlink the dev symlink
+  (`rm -f <extdir>`) before installing**; the harness now does exactly that
+  and the smoke passes. Planner action: merge into
+  `docs/research/gnome-shell.md` §7 (the current "install replaces the dev
+  symlink; `rm -rf` the dir before restoring" note is unsafe as written) and
+  consider a wording fix in sprint-001-style plans. **Notes for the planner
+  (nothing blocking):** (a) the audit's new check is dynamic and needs GNU
+  `find -printf` (Linux-only repo scripts, like the rest of the harness).
+  (b) README packaging/dev wording is stale for M2 (plain pack now yields a
+  broken zip; the supported path is `pack.sh`) — planner-owned, recorded
+  here only. (c) The zip contains bare `schemas/` and `lib/` directory
+  entries in addition to the 10 listed paths; the audit's whitelist allows
+  `lib/` only when it is deliberately shipped (S7-C ratified), so
+  acceptance bullet 2 reads as "5 required + 3 `lib/*.js` + directory
+  entries + optional `gschemas.compiled`". (d) No `extension/`, schema,
+  metadata or test changes were needed for M2 packaging; the `lib/` gate and
+  whitelist behaved as designed. **Manual checks for the human:**
+  `./scripts/pack.sh` prints the plain-pack warning; installing the zip by
+  hand must start with `rm -f
+  ~/.local/share/gnome-shell/extensions/opencode-limits@malyshevio.github.io`
+  (never install over the symlink) and end with `./scripts/install-dev.sh`;
+  after that, open the popup once to confirm the live bars from the repo
+  copy again (no re-login needed — the symlinked extension is already
+  loaded).
 - S8: _pending_
