@@ -44,6 +44,19 @@
     background-color: #c01c28;
 }
 
+/* Panel icon thresholds (sprint-004 S3): the icon reflects the tightest window
+ * — amber at >= 70 % used, red at >= 90 % used or whenever that window is
+ * rate-limited. Exclusive modifiers on the stock `system-status-icon` class; a
+ * symbolic icon takes the text color, so an error state (both modifiers
+ * removed) falls back to the theme color. Literals only (finding C). */
+.opencode-limits-icon-warn {
+    color: #c88800;
+}
+
+.opencode-limits-icon-crit {
+    color: #c01c28;
+}
+
 /* Error-state status row above the usage bars. The row itself only adds a
  * little vertical padding; the primary label carries the error color and the
  * hint stays dimmed. Hex/rgba literals only (see S5 finding C). */

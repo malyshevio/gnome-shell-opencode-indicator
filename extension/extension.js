@@ -18,6 +18,7 @@ import {
     fillWidthStyle,
     formatCountdown,
     statusHint,
+    tightestWindow,
 } from './lib/usage.js';
 
 // API window names in popup order, with the display titles from M1.
@@ -55,6 +56,14 @@ const OAUTH_STATUS_HINTS = {
 // menu must never turn into a polling loop, and AGENTS sets one minute as the
 // hard floor for any request cadence.
 const REFRESH_THROTTLE_MS = 60000;
+
+// Panel-icon threshold modifiers (sprint-004 S3). The icon shows the tightest
+// window's consumption level, so the panel warns before the popup is opened.
+// They are exclusive and layered on top of the stock `system-status-icon`
+// class, which the base (theme-color) state keeps alone.
+const ICON_BASE_CLASS = 'system-status-icon';
+const ICON_WARN_CLASS = 'opencode-limits-icon-warn';
+const ICON_CRIT_CLASS = 'opencode-limits-icon-crit';
 
 // The schema's range starts at 60, but the networking floor is a code
 // invariant too: a value from a stale/edited schema must not poll faster.
@@ -203,16 +212,19 @@ export default class OpenCodeLimitsExtension extends Extension {
         this._inFlight = false;
 
         this._indicator = new PanelMenu.Button(0.0, 'OpenCode Limits', false);
-        this._indicator.add_child(new St.Icon({
+        this._icon = new St.Icon({
             icon_name: 'utilities-system-monitor-symbolic',
-            style_class: 'system-status-icon',
-        }));
+            style_class: ICON_BASE_CLASS,
+        });
+        this._indicator.add_child(this._icon);
 
         // Render seams callable from the unsafe-mode Eval harness (Eval code
         // cannot import modules, so the indicator carries the entry points).
         this._indicator._renderUsage = model => this._renderUsage(model);
         this._indicator._renderError = (kind, source, httpStatus) =>
             this._renderError(kind, source, httpStatus);
+        // The panel icon is read by the harness/tests through this mirror.
+        this._indicator._icon = this._icon;
 
         this._indicator._barFills = [];
         this._indicator._barSuffixes = [];
@@ -345,6 +357,9 @@ export default class OpenCodeLimitsExtension extends Extension {
             this._indicator.destroy();
             this._indicator = null;
         }
+        // The icon actor died with the indicator; drop the mirror so a late
+        // render can never touch a destroyed actor.
+        this._icon = null;
 
         log.log(`${this.uuid}: disabled`);
     }
@@ -520,9 +535,31 @@ export default class OpenCodeLimitsExtension extends Extension {
         if (this._statusRow)
             this._statusRow.visible = false;
 
+        // The panel icon reflects the tightest window (sprint-004 S3): its
+        // level keys on consumption only, so this is identical in both display
+        // modes and the show-consumption re-render is a no-op for the icon.
+        this._applyIconLevel(model);
+
         this._lastModel = model;
         this._state = {kind: 'ok', source};
         this._syncDebug();
+    }
+
+    // Set the panel icon's threshold modifier from the tightest window of the
+    // model. Exclusive modifiers layered on the stock base class; anything
+    // normal (or an unusable model) leaves the icon in the theme color.
+    _applyIconLevel(model) {
+        const ind = this._indicator;
+        if (!ind || !this._icon)
+            return;
+        const tightest = tightestWindow(model);
+        const level = tightest === null ? 'normal' : consumptionLevel(tightest);
+        const classes = [ICON_BASE_CLASS];
+        if (level === 'warn')
+            classes.push(ICON_WARN_CLASS);
+        else if (level === 'crit')
+            classes.push(ICON_CRIT_CLASS);
+        this._icon.set_style_class_name(classes.join(' '));
     }
 
     // Error states: show the status row (primary label + hint) above the bars
@@ -543,6 +580,11 @@ export default class OpenCodeLimitsExtension extends Extension {
                 row.countdown.set_text('–');
             }
         }
+
+        // The panel icon carries no threshold modifier in an error state: the
+        // status row below (and, once S4 lands, the tooltip) carries the
+        // message, so the icon returns to the theme color.
+        this._applyIconLevel(null);
 
         const row = this._ensureStatusRow();
         // The signed-in session's auth-expired row is its own exact string pair

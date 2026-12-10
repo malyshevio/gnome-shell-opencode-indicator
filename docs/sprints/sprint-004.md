@@ -378,11 +378,11 @@ the S2 classes' literals reused)
 
 **Acceptance criteria:**
 
-- [ ] Harness: fixture 65/75/95 → icon class `crit` (tightest = 95 %);
+- [x] Harness: fixture 65/75/95 → icon class `crit` (tightest = 95 %);
       fixture 30/50/20 → no warn/crit class; fixture with a `rate-limited`
       window at 5 % → `crit`; after `_renderError('network-error','none')`
       → no icon class.
-- [ ] No new signals, no new sources (inventory unchanged from S2).
+- [x] No new signals, no new sources (inventory unchanged from S2).
 
 **Verification (runnable):** same harness shape as S2 (`/tmp/opencode/m4-s3/`);
 Eval `Main.panel.statusArea['opencode-limits@malyshevio.github.io']._icon.style_class`
@@ -1143,5 +1143,119 @@ run `run4.log`; 169 PASS / 0 FAIL; isolated `DCONF_PROFILE` set outside
    prefs switch flips it to `N% left` live; (b) a >90 % or rate-limited window
    paints red / amber per the console; (c) reopen prefs — `Show consumption`
    keeps the chosen state.
+
+### S3 — Icon reflects the tightest limit (2026-12-10)
+
+**Status: done.** Two files touched, nothing else: `extension/extension.js`
+(icon reference + one pure helper call site + per-render class update) and
+`extension/stylesheet.css` (two `color:` literals). No schema/lib/test/prefs
+changes. Zero live `opencode.ai` traffic: every request went to the loopback
+fixture (14 usage GETs).
+
+**What landed**
+
+1. The panel `St.Icon` (`utilities-system-monitor-symbolic`, unchanged) is now
+   kept as `this._icon` and mirrored on the indicator as `_icon` for the Eval
+   harness. Its class list is `system-status-icon` plus **exclusively**
+   `opencode-limits-icon-warn` or `opencode-limits-icon-crit`; the base state
+   keeps `system-status-icon` alone (theme color).
+2. `_renderUsage` ends with `_applyIconLevel(model)`: `tightestWindow(model)` (S1)
+   → `consumptionLevel(tightest)` → modifier class. The level keys on
+   consumption only, so the `show-consumption` toggle re-render
+   (`_onShowConsumptionChanged` → `_renderUsage`) produces the identical icon
+   class in both display modes — verified, not assumed.
+3. `_renderError` starts by calling `_applyIconLevel(null)` (→ base class only):
+   in every error state the icon drops both modifiers and the status row carries
+   the message. A later ok render paints it again (classes are per-render).
+4. `stylesheet.css`: `.opencode-limits-icon-warn { color: #c88800; }` and
+   `.opencode-limits-icon-crit { color: #c01c28; }` (hex literals, placed after
+   the base rules; no theme-colour functions). The icon colour is the St text
+   colour of a symbolic icon, so no `-st-icon-style`/asset changes were needed.
+5. `disable()` stays synchronous and needs no new teardown (the icon actor dies
+   with the indicator). One addition for symmetry with the other mirrors: the
+   `this._icon` reference is nulled after `indicator.destroy()`, so a late
+   render can never touch a destroyed actor. **Signal/source inventory is
+   unchanged from S2: 6 connects / 6 disconnects, one timer, no new sources.**
+
+**Verification (headless fresh-process harness, `/tmp/opencode/m4-s3/`, final
+run `full-run.log` / `s3-output.log`; 157 PASS / 0 FAIL; isolated
+`DCONF_PROFILE` set outside `dbus-run-session`, real dconf snapshot/restore
+guard):**
+
+1. Static: `node --check` OK for `extension.js`/`prefs.js`/`lib/usage.js`;
+   `glib-compile-schemas --strict` OK; comment-aware async-disable grep prints
+   nothing (`SYNC-DISABLE-OK`); inventory `connects=6 disconnects=6`; logging
+   inventory still only the two uuid lifecycle lines; `lib/usage.js` still
+   `gi://`- and logging-free; comment-aware theme-colour grep
+   `LITERALS-ONLY-OK`.
+2. Acceptance fixture driven through the **real pipeline** (loopback `/usage`,
+   one `_refresh()` per scenario): 65/75/95 → icon
+   `system-status-icon opencode-limits-icon-crit`; 30/50/20 → `system-status-icon`
+   (base only); rate-limited 5 % (monthly) with 20/10 ok elsewhere → `crit`
+   (rate-limited outranks); icon name `utilities-system-monitor-symbolic` in
+   every phase; suffixes unchanged by S3.
+3. Extra boundary/mixture rows (same fixture path): 69/50/40 → base; 70 → warn;
+   90 → crit; 20/75/50 → warn (multi-window mixture picks the tightest).
+4. Toggle consistency: cached warn model, `show-consumption false` → suffixes
+   `80% left/25% left/50% left` with the icon **still** `-warn`; back to `true`
+   → `20% used/75% used/50% used`, icon still `-warn`; UREQ delta 0 and
+   fetchCount unchanged across both toggles.
+5. Error states: `_renderError('network-error','none')` → icon
+   `system-status-icon` with `Network error` / `Showing last data`;
+   `_renderError('entitlement','settings')` → base icon; zeroed `none` render
+   → base icon and base-only fill classes; a following ok render repaints
+   `-crit`. No error state leaves a modifier behind.
+6. CSS application (theme-node probe, not just the class string):
+   `-crit` resolves to `192,28,40` (#c01c28), `-warn` to `200,136,0` (#c88800),
+   and the base class resolves to neither (the icon inherits the theme colour —
+   `lookup_color('color', false)` reports no explicit value, which is the
+   intended fallback).
+7. Teardown torture ×5 with the icon painted `-crit` and the poll timer armed:
+   every post-disable snapshot has `indicatorPresent=false`, `_icon` mirror
+   null, `timerId=null`, all six signal ids `null`, `client/cancellable/settings/
+   indicator/tokenManager/tokenStore=null`, `oauthSnapshotLen=0`, actor sweep
+   `[]`, status area `STATUS-GONE`; `find_source_by_id(timer)` → `GONE`;
+   `GetExtensionErrors` → `(@as [],)` each iteration. `TORTURE-FAIL-DELTA=0`,
+   `JS ERROR` count 0.
+8. Regression: `usage`, `keys`, `oauth`, `oauth-manager`, `signin`,
+   `prefs-account` all `ALL PASS` (6/6); `./scripts/pack.sh` → `OK: zip audit
+   passed` (lib/ shipped, no tests); redaction-safe leak scan
+   `LEAKCOUNT patterns=4 hits=0`; dummy key literal 0 in shell log and journal;
+   `opencode.ai` strings in the shell log 0.
+9. Real-dconf guard: `enabled-extensions` snapshot restored `UNCHANGED`; the
+   extension's seven keys snapshot/checked by the EXIT trap and left untouched
+   (all writes went to the isolated profile).
+
+**Notes for the following tasks / planner**
+
+1. **`show-consumption` toggle → icon:** the plan's assumption holds — the icon
+   level is derived from the tightest window's *consumption*, so both display
+   modes produce byte-identical icon classes. No extra handler logic: the
+   existing `_renderUsage` call from `_onShowConsumptionChanged` covers it.
+2. **Error-state icon scope kept minimal:** the plan says error renders remove
+   both modifiers; S4 should note the same for the tooltip (in error states the
+   tooltip text is the status primary label, not the tightest-limit string), so
+   icon and tooltip agree on "the status row carries the error".
+3. **For S4:** the icon actor is reachable as `Main.panel.statusArea[uuid]._icon`
+   (mirror added here), and the button hover handler attaches to the indicator
+   button — no conflict with the icon class updates (they touch only
+   `style_class`).
+4. **For S10's CSS audit:** the stylesheet *comments* contain the string
+   `alpha(@theme_*, …)`; the plan's plain grep matches those comment lines and
+   would report FAIL. The comment-aware form
+   `grep -nE "alpha\(@theme|-st-accent-color|st-(transparentize|mix|darken)\(" extension/stylesheet.css | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(/\*|\*)'`
+   prints nothing (`LITERALS-ONLY-OK`). S10 should use the comment-aware grep
+   (same rule the sprint already applies to the async-disable grep).
+5. **Manual checks for the real session after the re-login** (S11 line 3 covers
+   this; restated for the matrix): with the 65/75/95 seam render the panel icon
+   is red; with 20/75/50 it is amber; in the network-error render it returns to
+   the theme colour; contrast of `#c88800` on the light shell is S11's visual
+   call (sprint risk 4 — a literal-only tweak if needed).
+6. Harness evidence: `/tmp/opencode/m4-s3/` — `full-run.log` (outer), 
+   `s3-output.log` (inner, 157 PASS), `s3-results.txt`, `s3-leakcheck.log`,
+   `pack.log`, `s3-inventory.txt`, `s3-wiring.txt`, `s3-static-extra.log`,
+   `s3-02…s3-15` snapshots, `s3-tort-{1..5}-{en,dis}.json`, 
+   `s3-errors-{1..5}.txt`. Scripts stay in `/tmp` (never in `scripts/`).
+
 
 
