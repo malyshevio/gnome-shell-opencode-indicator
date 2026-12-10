@@ -1,6 +1,8 @@
 # Research: OpenCode usage API (Phase 1) ✅
 
-**Status:** verified 2026-12-09 (docs + live HTTP checks).
+**Status:** verified 2026-12-09 (docs + live HTTP checks); machine-verified
+corrections 2026-12-10 (local service record path/auth, Cloudflare User-Agent
+front-end behavior).
 **Goal:** the extension needs three usage limits — 5-hour (rolling), weekly,
 monthly — for an OpenCode Go subscription, to render as progress bars.
 
@@ -41,6 +43,17 @@ Authorization: Bearer <api-key>
 | 401 | `{"error":{"type":"authentication_error","code":"api_key_expired",...}}` | invalid or expired key (verified live) |
 | 403 | `{"type":"error","error":{"type":"EntitlementError","message":"OpenCode Go subscription required."}}` | key valid but not covered by a Go subscription |
 
+**Cloudflare front-end behavior (verified on the dev machine, 2026-12-10):**
+requests carrying `Python-urllib*` User-Agents are rejected by Cloudflare in
+front of `opencode.ai` with `403` and a plain-text body `error code: 1010`
+(bot-signature block). This is **not** the API's EntitlementError and must
+never be classified as an entitlement problem — a 403 with a non-JSON
+`error code: 1010` body is a plain HTTP error. `libsoup/…` User-Agents,
+descriptive User-Agents and `curl` pass with HTTP 200. The extension's
+client must therefore send an explicit descriptive `User-Agent` (e.g.
+`opencode-limits/0.1 (gnome-shell-extension)`); do not rely on libsoup's
+default.
+
 ## Limit semantics
 
 Source: <https://opencode.ai/docs/go#usage-limits>
@@ -63,23 +76,59 @@ Source: <https://opencode.ai/docs/go#usage-limits>
 
 ### Key sources for the extension (settings design)
 
-Priority order (all file paths verified on the dev machine, 2026-12-09):
+Priority order (all file paths verified on the dev machine, 2026-12-09;
+service-record details corrected 2026-12-10):
 
-1. **Manual entry** in the prefs window (GSettings) — explicit override.
+1. **Manual entry** in the prefs window (GSettings `api-key`) — explicit
+   override.
 2. **OAuth session** created by the extension ("Sign in with OpenCode") — see
    the OAuth section below.
 3. **Auto-detect** from a local OpenCode installation (zero config):
    `~/.local/share/opencode/auth.json` → `opencode-go.key` — **live key,
    verified HTTP 200** against `/usage`.
-   Then the local background service (`~/.config/opencode/service.json`
-   gives port + password) via `GET /api/credential`, picking the active
-   `integrationID: "opencode-go"` entry — authoritative store, same key.
+   Then the local background service. Its record lives in
+   `~/.local/state/opencode/service.json` (XDG **state** dir, verified on the
+   dev machine 2026-12-10) — **not** `~/.config/opencode/service.json`, which
+   holds remote-tunnel config (`{remoteAccepted, password, remote}`) with no
+   port and cannot locate the local service. Record shape (verified on the
+   dev machine, 2026-12-10):
+
+   ```json
+   { "id": "<str>", "version": "<str>", "url": "http://127.0.0.1:<dynamic-port>",
+     "pid": 12345, "password": "<str>" }
+   ```
+
+   Call `GET <url>/api/credential` authenticated with **HTTP Basic**
+   `opencode:<password>` (username literal `opencode` — the same scheme the
+   OpenCode CLI's own embedded client uses). Response:
+
+   ```json
+   { "data": [
+     { "id": "<str>", "integrationID": "opencode-go", "label": "API key",
+       "active": true, "value": { "type": "key", "key": "<str>" } }
+   ] }
+   ```
+
+   Select the first entry with `integrationID === "opencode-go" &&
+   active === true && value.type === "key"` → `value.key` — authoritative
+   store, same key as `auth.json` (verified on the dev machine, 2026-12-10).
+   The live store contains distractor entries the rule must skip: duplicate
+   integration IDs differing only in `active`, and oauth entries with empty
+   keys.
    `~/.local/share/opencode/account.json` is **legacy and stale** (its
    `opencode-go` key returned `401 api_key_expired` while `auth.json` worked)
    — use only as a last resort and surface "key expired" if it 401s.
 
+The auto-detect chain is gated by a GSettings toggle **`key-auto-detect`**
+(bool, default `true`) — ratified 2026-12-10 as part of the approved
+"manual entry + auto-detect" settings design. When it is off, only the
+manual key applies.
+
 **Security rules:** read key files read-only; keep the key in memory or the
-user's GSettings only; never log/print it; send it only to `opencode.ai`.
+user's GSettings only; never log/print it (nor the service password or the
+Basic/Authorization header); send the key only to `opencode.ai`; local
+service requests go to `127.0.0.1` only (the local service is a documented
+key source).
 
 ## OAuth: "Sign in with OpenCode" (verified, 2026-12-09)
 
@@ -159,3 +208,16 @@ warning/error), plus reset countdown from `resetsAt` ("resets in 2h 15m").
 - 2026-12-09 — OAuth discovery document fetched from
   `https://opencode.ai/console/.well-known/oauth-authorization-server`
   (contents recorded above).
+- 2026-12-10 — local service record found in
+  `~/.local/state/opencode/service.json` (XDG state dir) with shape
+  `{id, version, url, pid, password}`; `GET <url>/api/credential` with HTTP
+  Basic `opencode:<password>` returned 5 entries (duplicate `cloud_ru`
+  integration IDs with differing `active`, an `opencode` oauth entry with an
+  empty key, and the `opencode-go` key entry) — the
+  `integrationID === "opencode-go" && active && value.type === "key"` rule
+  selects the right one. `~/.config/opencode/service.json` exists but holds
+  remote-tunnel config without a port → corrects the 2026-12-09 path claim.
+- 2026-12-10 — Cloudflare front-end rejects `Python-urllib*` User-Agents
+  with `403 text/plain "error code: 1010"` (not an EntitlementError);
+  `libsoup/…`, descriptive User-Agents and `curl` pass with HTTP 200 → the
+  extension's client must send an explicit descriptive `User-Agent`.
