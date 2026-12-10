@@ -6,17 +6,19 @@
 | Sprint | 003 (builds on accepted sprints 001 + 002) |
 | Owner | `sprint-planner` (plan) / `coder` (execution) |
 | Created | 2026-12-10 |
-| Status | 🚧 planned |
+| Revised | 2026-12-10 — post-S1 re-scope: `authorization_code`/PKCE/loopback is dead (the Console consent page rejects probe-registered clients); the mechanism is the Console **device flow** (`/console/auth/device/*`, fixed public client `opencode-cli`). S2–S8 re-scoped accordingly; S1 kept as history. |
+| Status | 🚧 planned (revised; S1 ✅ done) |
 | Verification verdict | — (planner fills at cycle end) |
 
 ## Goal
 
 When this sprint is done, the user can click **"Sign in with OpenCode…"** in
-prefs, complete a browser sign-in once, and the popup's three bars work from
-the OAuth session alone (no pasted key, no local OpenCode install needed);
-the access token is refreshed automatically when it expires (single-flight,
-rotation-aware), and **Sign out** revokes the tokens at the Console AS and
-wipes every token from GSettings — with zero token material in logs.
+prefs, approve the sign-in once in the browser (Console **device flow**), and
+the popup's three bars work from the OAuth session alone (no pasted key, no
+local OpenCode install needed); the access token is refreshed automatically
+when it expires (single-flight, rotation-aware), and **Sign out** attempts
+token revocation best-effort and **unconditionally** wipes every token from
+GSettings — with zero token material in logs.
 
 ## Context
 
@@ -25,9 +27,12 @@ wipes every token from GSettings — with zero token material in logs.
 - `ROADMAP.md` → M3 scope + acceptance paragraph (**authoritative**, quoted
   in the acceptance sweep S8).
 - `docs/research/opencode-api.md` — §"OAuth: Sign in with OpenCode"
-  (discovery document, endpoints, PKCE S256, "session access token works as
-  Bearer on `/usage`" live verification 2026-12-09) and §"Authentication:
-  where keys come from" (the key-source chain this sprint extends).
+  (discovery document, endpoints) and §"Authentication: where keys come
+  from" (the key-source chain this sprint extends). **Caveat (S1):** the
+  research's authorization_code/PKCE/loopback flow is **superseded** by the
+  device-flow contract below (planner folds S1 into the research doc later);
+  the research's "session access token works as Bearer on `/usage`" live
+  verification (2026-12-09) remains valid and is re-confirmed in S7.
 - `docs/research/gnome-shell.md` — §4 Soup 3 recipe, §5 GSettings, §6 dev
   loop + **harness hazards** (shared-dconf hazard; `find_source_by_id()`
   Eval observability; Eval double-encoding gotchas), §7 packaging (the
@@ -44,8 +49,9 @@ wipes every token from GSettings — with zero token material in logs.
   - **S3-of-002 Soup.ServerMessage gotcha**: the request handler receives a
     `Soup.ServerMessage` (`get_request_headers()` / `set_status()` /
     `pause()`); a handler that returns without `pause()` is finalized
-    immediately. The loopback redirect listener MUST follow the proven
-    fixture pattern (`/tmp/opencode/s3` server code is the reference shape).
+    immediately. The S3/S4 **fixture servers** (loopback) MUST follow the
+    proven fixture pattern (`/tmp/opencode/s3` server code is the reference
+    shape); the production flow has **no listener** (device flow, S1).
   - **S5-of-002 seam precedent**: test-only URL injection via Eval
     (`stateObj` fields) is an accepted way to point the client/manager at
     loopback fixture servers with no production code changes.
@@ -58,64 +64,94 @@ wipes every token from GSettings — with zero token material in logs.
   `_renderError` seams, `stateObj` debug mirrors (`_lastFetchAt` is the
   extension field, not the indicator mirror — S4/S6-of-002 notes).
 
-### OAuth contract (from `docs/research/opencode-api.md`, verified 2026-12-09)
+### Sign-in mechanism — Console device flow (S1-verified 2026-12-10; authoritative for S2–S8)
 
-**Discovery document:** `GET https://opencode.ai/console/.well-known/oauth-authorization-server`
+**This supersedes the original plan's authorization_code/PKCE/loopback
+contract.** S1 proved the Console consent page structurally rejects
+probe-registered RFC 7591 clients (`This authorization link is incomplete…`,
+twice) and that the CLI's real sign-in is a device flow on custom Console
+endpoints. The S1 probe plan further below is kept as **executed history**
+(its filled table is in "Coder feedback → S1"). There is **no PKCE, no
+loopback listener, no redirect URI, no RFC 7591 registration** — a fixed
+**public** client id `opencode-cli` (constant `OAUTH_CLIENT_ID` in
+`lib/oauth.js`; `client_id` is not a secret).
 
-| Field | Value |
+**Endpoints:**
+
+| Purpose | Endpoint | Request body |
+|---|---|---|
+| Device code request | `POST https://opencode.ai/console/auth/device/code` | JSON |
+| Token (device grant + refresh grant) | `POST https://opencode.ai/console/auth/device/token` | JSON |
+| Revocation (best-effort only) | `POST https://opencode.ai/console/auth/oauth/revoke` (discovery doc) | JSON (shape unverified) |
+| Usage (Bearer) | `GET https://opencode.ai/inference/go/v1/usage` | — |
+
+All POSTs are JSON (`Content-Type: application/json`) with the explicit
+`User-Agent` (CF 1010 rule — sprint-002 finding; S1's 10 requests never
+triggered CF with a descriptive UA).
+
+**Sequence (what S2–S4 implement):**
+
+1. `POST /console/auth/device/code` with
+   `{client_id:"opencode-cli", supports_org_scope:true}` → `200`
+   `{device_code (len 40), user_code (len 9), verification_uri,
+   verification_uri_complete, expires_in:600, interval:5}`.
+   `verification_uri*` may be **server-relative** — resolve against
+   `https://opencode.ai/console/` per RFC 3986 (absolute-path reference
+   resolves against the base's origin, relative-path against the base
+   directory); an absolute URI passes through unchanged.
+2. The human approves at `verification_uri_complete` (opened in the
+   browser); `user_code` is displayed as the manual fallback.
+3. Poll `POST /console/auth/device/token` with
+   `{grant_type:"urn:ietf:params:oauth:grant-type:device_code",
+   device_code, client_id:"opencode-cli"}` every `interval` seconds (first
+   poll after one `interval`, never faster):
+   - `400` + `authorization_pending` → keep waiting;
+   - `400` + `slow_down` → add **5 s** to the interval (persists for the
+     rest of the flow);
+   - `200` → done: `{access_token, refresh_token, expires_in, org_id?}`;
+   - any other error (`invalid_grant`, `expired_token`, …) → terminal
+     failure.
+   Error bodies have the shape `{_tag, error, error_description}`
+   (live-observed). The poll loop's deadline is the device code's
+   `expires_in` (600 s) — at the deadline the flow resolves `Sign-in timed
+   out`. `org_id` is ignored in M3 (no org UI).
+4. Refresh: `POST /console/auth/device/token` with
+   `{grant_type:"refresh_token", refresh_token, client_id:"opencode-cli"}`
+   → same success schema; **rotation-aware persist** (persist the returned
+   `refresh_token` every time it is present, keep the old one otherwise);
+   `invalid_grant`/`expired_token` ⇒ signed out.
+5. The access token is the **Bearer on `/usage`** (live-verified
+   2026-12-09 with a CLI `st_…` session token; re-confirmed in S7).
+6. Sign-out: revocation is **best-effort** at the discovery
+   `revocation_endpoint`; the local wipe is **unconditional** (decision 5).
+
+**Verification status of the contract rows (be honest in code comments):**
+
+| Claim | Status |
 |---|---|
-| issuer | `https://opencode.ai/console` |
-| authorization_endpoint | `https://opencode.ai/console/oauth/authorize` |
-| token_endpoint | `https://opencode.ai/console/auth/oauth/token` |
-| registration_endpoint | `https://opencode.ai/console/auth/oauth/register` (RFC 7591) |
-| revocation_endpoint | `https://opencode.ai/console/auth/oauth/revoke` |
-| grant_types | `authorization_code`, `refresh_token`, `urn:ietf:params:oauth:grant-type:token-exchange` |
-| code_challenge_methods | `S256` (PKCE required) |
-| token_endpoint_auth_methods | `none` (public client) |
-
-**Verified live (2026-12-09):** the CLI's OAuth session access token
-(`st_…`) returns HTTP 200 with real usage data from
-`GET https://opencode.ai/inference/go/v1/usage` — *undocumented* behavior;
-the `oc_sk_` key path stays the stable fallback (the resolver chain keeps it
-below OAuth).
-
-**Flow** (public client, authorization code + PKCE S256, loopback redirect):
-register (or skip if unregistered public clients are accepted) → PKCE
-verifier/challenge → open browser at `authorization_endpoint` with redirect
-`http://127.0.0.1:<port>/callback` (tiny Soup listener) → exchange the code
-at `token_endpoint` (form-encoded, `client_id` per S1 findings) → store
-access + refresh tokens → use the **access token as Bearer on `/usage`**.
-
-Request shapes this plan assumes (form-encoded POST, `Content-Type:
-application/x-www-form-urlencoded`, explicit `User-Agent` — CF 1010 rule,
-sprint-002 finding):
-
-```
-token exchange:   grant_type=authorization_code&code=…&redirect_uri=…&code_verifier=…[&client_id=…]
-refresh:          grant_type=refresh_token&refresh_token=…[&client_id=…]
-revocation:       token=…&token_type_hint=refresh_token|access_token[&client_id=…]
-registration:     JSON {client_name, redirect_uris, grant_types, response_types,
-                        token_endpoint_auth_method: "none"}
-```
-
-Authorize URL: `authorization_endpoint?response_type=code&client_id=…&
-redirect_uri=…&code_challenge=…&code_challenge_method=S256&state=…` (no
-`scope` param unless S1 findings demand one).
+| device/code + device/token error shapes, `expires_in=600`, `interval=5`, server-relative verification URIs | **live-observed** (S1 probes 8–10) |
+| success token schema `{access_token, refresh_token, expires_in, org_id?}`, `refresh_token` required, rotation on refresh | **source-verified only** (official CLI `sst/opencode` HEAD ≈ v2.5.1) — S7 records the live answer (`rotated=yes/no`) |
+| `authorization_pending` / `slow_down` semantics | **source-verified only** (RFC 8628-standard semantics; no live pending session was observed) |
+| revocation call semantics + body shape | **unverified** — the CLI never calls the endpoint; this plan sends a best-effort JSON `{token, token_type_hint}` and tolerates any outcome |
 
 ### Design decisions (this plan resolves the open constraints)
 
-**1. Token storage — four typed GSettings keys (not a JSON blob).**
+**1. Token storage — three typed GSettings keys (not a JSON blob).** (The
+original plan's fourth key `oauth-client-id` is **dropped**: S1 proved the
+client id is a fixed **public** constant — `OAUTH_CLIENT_ID = 'opencode-cli'`
+in `lib/oauth.js`, injectable via the seams for tests. A writable GSettings
+key for a constant invites drift and adds a key with no purpose. If M4 ever
+needs a configurable client id, the key comes back then.)
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `oauth-access-token` | `s` | `''` | **secret**; written LAST (commit marker) |
 | `oauth-refresh-token` | `s` | `''` | **secret** |
 | `oauth-expires-at` | `x` (int64) | `0` | epoch **seconds** UTC; `0` = no expiry info |
-| `oauth-client-id` | `s` | `''` | public identifier, **not** a secret |
 
 Justification: (a) matches the existing single-purpose `api-key` convention;
 (b) schema types validate the shapes; (c) wipe is trivially per-key and
-auditable ("no tokens on disk" = four `gsettings` reads are `''`/`0`);
+auditable ("no tokens on disk" = three `gsettings` reads are `''`/`0`);
 (d) `changed::oauth-access-token` is exactly the one cross-process trigger
 the shell needs — write it last so a reader never sees a half-updated
 session, and the multi-key write is safe (a torn window is ms-scale and
@@ -126,15 +162,17 @@ existing `api-key` (AGENTS: secrets never leave GSettings). libsecret would
 violate "never write them outside GSettings"; it is out of scope and noted as
 a possible post-1.0 hardening.
 
-**2. Flow host — the prefs process** (separate gjs service, exits ~2 s after
-the dialog closes — research §6). Rationale: the loopback listener and the
-browser launch (`Gio.AppInfo.launch_default_for_uri`) are UI-session work;
-the shell process must stay minimal (EGO) and never block. Prefs writes the
-tokens to GSettings; the extension reacts via `changed::` signals (already
-the M2 pattern). If the user closes the prefs dialog mid-flow, the process
-(and listener) die → the browser redirect fails harmlessly, no tokens are
-written. **The `Soup.ServerMessage.pause()` gotcha applies to the loopback
-handler** (sprint-002 S3): follow the proven fixture-server pattern exactly.
+**2. Flow host — the prefs process** (revised post-S1: **no listener**).
+The device-code request, the browser launch
+(`Gio.AppInfo.launch_default_for_uri`), and the poll loop are UI-session
+work; the shell process must stay minimal (EGO) and never block. Prefs
+writes the tokens to GSettings; the extension reacts via `changed::` signals
+(already the M2 pattern). If the user closes the prefs dialog mid-flow, the
+`SignInFlow` is cancelled (poll timers torn down) and the process exits →
+the pending device code simply expires server-side (600 s TTL), no tokens
+are written. (The `Soup.ServerMessage.pause()` gotcha of sprint-002 S3 now
+applies only to the S3/S4 loopback **fixture** servers, not to production
+code.)
 
 **3. Resolver priority** (ROADMAP: "OAuth session as a source above
 auto-detect, below the explicit settings `api-key`"):
@@ -166,40 +204,45 @@ state table):
 
 All other rows keep their sprint-002 strings verbatim.
 
-**4. Token refresh — seam choice: `lib/client.js` gains `postForm`, and a new
+**4. Token refresh — seam choice: `lib/client.js` gains `postJson`, and a new
 `lib/oauth.js` owns a `TokenManager`** (not `keys.js`: the resolver stays a
 pure priority chain with injected reads; refresh needs HTTP + writes + a
 single-flight guard — mixing that into `resolveKey` would break its
 zero-IO-at-step-2 testability).
 
-- `UsageClient.postForm(url, fields, {timeoutMs, cancellable})` →
-  `{status, bodyText}` — generic form-encoded POST, same explicit
-  `User-Agent`, same 30 s timeout, same destroy/cancel semantics as `_get`.
-  (All target URLs are the documented `opencode.ai` endpoints — AGENTS
-  networking rule satisfied.)
-- `extension/lib/oauth.js` — pure helpers + `TokenManager` class with
-  injected seams (`getTokens()`, `setTokens()`, `clearTokens()`, `postForm`,
-  `now()`, endpoints), same injection style as `keys.js` so `gjs -m` tests
-  run it with fixtures:
+- `UsageClient.postJson(url, bodyObj, {timeoutMs, cancellable})` →
+  `{status, bodyText}` — JSON POST (`Content-Type: application/json`), same
+  explicit `User-Agent`, same 30 s timeout, same destroy/cancel semantics as
+  `_get`. (The original plan's `postForm` is **retired**: every request this
+  sprint sends is JSON — see the device-flow contract. All target URLs are
+  `opencode.ai` endpoints of that contract — AGENTS networking rule
+  satisfied.)
+- `extension/lib/oauth.js` — pure protocol helpers + `TokenManager` class
+  with injected seams (`getTokens()`, `setTokens()`, `clearTokens()`,
+  `postJson`, `now()`, `deviceTokenEndpoint`, `revocationEndpoint`,
+  `clientId = OAUTH_CLIENT_ID`), same injection style as `keys.js` so
+  `gjs -m` tests run it with fixtures:
   - `getValidAccessToken()` → `{kind:'ok', token} | {kind:'auth-expired'} |
     {kind:'network-error'} | {kind:'none'}`. **Single-flight:** concurrent
     calls share one in-flight refresh promise. Refresh when
     `nowSec >= expiresAt - 60` (60 s skew) or `expiresAt === 0` with a
     refresh token present and no access token.
-  - Refresh response handling: persist `expiresAt = now + expires_in`
-    (absent `expires_in` → `expiresAt = now + 600`, conservative — S1
-    decision table refines); **rotation-aware:** persist the returned
-    `refresh_token` when present, keep the old one otherwise.
-  - Refresh failure: `invalid_grant`/`invalid_client` → `clearTokens()`
-    (wipe all four keys) + `{kind:'auth-expired'}`; any transport/5xx
-    failure → `{kind:'network-error'}`, tokens kept.
-  - `revokeAndWipe()` — POST revocation for the **refresh** token
-    (`token_type_hint=refresh_token`) then the **access** token
-    (`token_type_hint=access_token`) (RFC 7009 semantics; revoking the
-    refresh token should cascade, the second call covers servers that don't);
-    tolerate ANY status (RFC 7009 says 200 even for invalid tokens) and
-    **wipe all four keys regardless of revocation outcome** (ROADMAP:
-    "revocation/logout leaves no tokens on disk").
+  - Refresh: `buildRefreshRequest` → `postJson(deviceTokenEndpoint, …)` →
+    classifier of the contract. Persist `expiresAt = now + expires_in`
+    (absent `expires_in` → `expiresAt = now + 600`); **rotation-aware:**
+    persist the returned `refresh_token` whenever present, keep the old one
+    otherwise.
+  - Refresh failure: `invalid_grant`/`expired_token` → `clearTokens()`
+    (wipe all three keys) + `{kind:'auth-expired'}`; any transport/5xx/
+    malformed/otherwise-unexpected answer (incl. `pending`/`slow_down` —
+    nonsense on a refresh grant) → `{kind:'network-error'}`, tokens kept.
+  - `revokeAndWipe()` — **best-effort** POST revocation for the **refresh**
+    token then the **access** token (`{token, token_type_hint}` JSON;
+    revocation body shape is **unverified** — the CLI never calls the
+    endpoint; revoking the refresh token should cascade, the second call
+    covers servers that don't); tolerate ANY status/outcome and **wipe all
+    three keys unconditionally** (ROADMAP: "revocation/logout leaves no
+    tokens on disk").
 - `extension.js` passes `getOauthCredential: () =>
   this._tokenManager.getValidAccessToken()` into `resolveKey` as step 2, and
   connects `changed::oauth-access-token` → one guarded `_refresh()`
@@ -208,15 +251,23 @@ zero-IO-at-step-2 testability).
   harmless: the signal arrives while the fetch is in flight and is dropped).
 
 **5. Sign-out** lives in prefs (M3 scope): a button that calls
-`revokeAndWipe()`; the wipe is unconditional (see above); the extension
-reacts to the emptied `oauth-access-token` and re-resolves (auto-detect or
-`none` state).
+`revokeAndWipe()` — revocation is **best-effort** (S1: the CLI itself never
+calls `revocation_endpoint`; its live semantics are unverified) and the wipe
+is **unconditional** (see above); the extension reacts to the emptied
+`oauth-access-token` and re-resolves (auto-detect or `none` state).
 
-**6. Where each unknown is probed** — see the S1 decision table below; the
-plan's defaults are defensive so S2–S6 code is written before probe results
-land and only the decision-table constants change.
+**6. Where each unknown is probed** — S1 is done (2026-12-10): its filled
+decision table and the observed device-flow sequence under "Coder feedback →
+S1" are authoritative for the mechanism; the probe plan below is kept as
+executed history. S7 closes the contract table's remaining "source-verified/
+unverified" rows (rotation, `expires_in`, `/usage` re-confirmation) within
+the request budget.
 
 ### S1 probe plan & decision table (small, polite, documented)
+
+> **Status: executed 2026-12-10** (S1 done) — kept verbatim as history; the
+> filled table is in "Coder feedback → S1". Implementation shapes follow the
+> device-flow contract above, not these probe-era assumptions.
 
 Throwaway PKCE pair + localhost redirect. **Probes report HTTP status codes
 and response field NAMES only — never a token value.** `client_id` may be
@@ -241,7 +292,9 @@ Live budget for S1: **≤ 10 one-shot requests**, no loops.
 
 Existing: `api-key` (`s`), `polling-interval` (`i`), `key-auto-detect` (`b`).
 New (see Design decision 1): `oauth-access-token` (`s`), `oauth-refresh-token`
-(`s`), `oauth-expires-at` (`x`, default `0`), `oauth-client-id` (`s`).
+(`s`), `oauth-expires-at` (`x`, default `0`). **No `oauth-client-id` key** —
+the client id is the constant `OAUTH_CLIENT_ID = 'opencode-cli'` in
+`lib/oauth.js`.
 English summary/description each ("OAuth session … never written to logs"
 wording for the two secrets). Recompile with `glib-compile-schemas --strict`
 (symlinked checkout: manual compile — research §5/§8).
@@ -254,16 +307,24 @@ New group "OpenCode account" above the "API key" group (portable widgets —
 
 - State row title: `OpenCode account`, subtitle `Not signed in` /
   `Signed in` (derived from `oauth-refresh-token !== ''`; no account label —
-  the discovery document has no userinfo endpoint, so **no `oauth-account`
-  key**: identity display is out of M3 scope, recorded here as the
-  justification).
+  identity display is out of M3 scope (the CLI reads `GET /api/user` for
+  metadata — unverified, not needed for the bars), so **no `oauth-account`
+  key**: recorded here as the justification).
 - Button label `Sign in with OpenCode…` (idle/signed-out) → while the flow
-  runs: `Waiting for browser…` and the button is insensitive (flow timeout
-  300 s, then back to idle with a `Sign-in timed out` subtitle).
-- Button label `Sign out` when signed in → `revokeAndWipe()` (unconditional
-  wipe) → subtitle `Not signed in`.
+  runs the button is insensitive and the row shows:
+
+  | State | Subtitle | Hint |
+  |---|---|---|
+  | flow waiting, browser opened | `Waiting for browser…` | `Approval code: %s` (`%s` = `user_code`) |
+  | flow waiting, browser launch failed | `Waiting for approval…` | `%s (code %s)` (`%s` = `verification_uri_complete`, `user_code`) |
+
+  The flow keeps polling in both rows; its deadline is the device code's
+  `expires_in` (600 s) — on expiry the row returns to idle with the
+  `Sign-in timed out` subtitle.
+- Button label `Sign out` when signed in → `revokeAndWipe()` (best-effort
+  revoke, unconditional wipe) → subtitle `Not signed in`.
 - Sign-in errors surface as the subtitle (`Sign-in failed` /
-  `Sign-in timed out`) — no token or error-body echo.
+  `Sign-in timed out`) — no token, `device_code`, or error-body echo.
 
 ### Dev loop (research §6 — the sprint-002 reality)
 
@@ -294,9 +355,10 @@ New group "OpenCode account" above the "API key" group (portable widgets —
   with `String.fromCharCode(92)`, `/tmp/opencode/s5/eval-*.js` reusable);
   `find_source_by_id()` **is** observable in Eval (use it for teardown
   checks); Screenshot D-Bus signature is `Screenshot(b, b, s)`.
-- Test-only URL injection via Eval (`stateObj._tokenManager` endpoint fields,
-  `stateObj._client` base URL) is the accepted fixture-server seam — no
-  production changes for testability.
+- Test-only URL injection via Eval (`stateObj._tokenManager` endpoint fields
+  (`_deviceTokenEndpoint`, `_revocationEndpoint`), `stateObj._client` base
+  URL) is the accepted fixture-server seam — no production changes for
+  testability.
 - Comment-aware async-disable check (sprint-001 verdict wording):
   `grep -nE 'async[[:space:]]+disable' extension/extension.js | grep -vE '^[0-9]+:[[:space:]]*//'` →
   must print nothing.
@@ -306,8 +368,10 @@ New group "OpenCode account" above the "API key" group (portable widgets —
 - Token values (`oauth-access-token`, `oauth-refresh-token`, any
   `client_secret`) are read **in memory only**: never logged, never echoed,
   never on a command line, never copied to `/tmp` or into evidence files.
-  Live tokens exist in exactly one place on disk — GSettings/dconf, by the
-  same convention as `api-key` (AGENTS).
+  `device_code` is credential material (the grant bearer) — same treatment;
+  `user_code` is display material (shown to the human by design) and is
+  safe in transcripts. Live tokens exist in exactly one place on disk —
+  GSettings/dconf, by the same convention as `api-key` (AGENTS).
 - Probe/test transcripts may contain: HTTP status codes, OAuth error codes
   (`invalid_grant` …), response **field names**, `expires_in` **value**,
   booleans like `rotated=yes`, and **lengths** (`keylen=51` precedent).
@@ -330,14 +394,20 @@ New group "OpenCode account" above the "API key" group (portable widgets —
   repo's `extension/` — `rm -f <extdir>` first, restore via
   `./scripts/install-dev.sh` (which refuses to clobber a real dir).
 
-### Politeness budget (ROADMAP: ~10 per acceptance sweep, count regressions)
+### Politeness budget (ROADMAP: ~10 per acceptance sweep; S1 closed at 10/10)
 
-| Phase | Live one-shot budget (no loops ever) |
+Counting unit: one **live operation** = one logical exchange. The RFC 8628
+poll loop is the single sanctioned bounded sequence — one sign-in counts as
+**one** operation (device/code request + its bounded poll loop + the token
+success), with `interval ≥ 5 s` spacing and the `expires_in` deadline.
+Never run live requests in any other loop.
+
+| Phase | Live operations (budget) |
 |---|---|
-| S1 probes (incl. the manual loop + any re-run) | ≤ 10 |
-| S7 real sign-in + forced refresh + sign-out session | ≤ 8 |
-| S8 acceptance sweep (incl. regression re-runs) | ≤ 10 |
-| Sprint total | ≲ 28 |
+| S1 probes | ≤ 10 — **spent 10/10** (ledger in "Coder feedback → S1"); closed |
+| S7 real sign-in + forced refresh + `/usage` re-confirmation + sign-out (± optional re-sign-in) | ≤ 6 |
+| S8 acceptance sweep (incl. regression re-runs) | ≤ 4 |
+| **Everything after S1 — sprint total** | **≲ 10** |
 
 Everything else (S2–S6, fixture servers, harness with Eval-injected loopback
 URLs) makes **zero** `opencode.ai` traffic.
@@ -427,71 +497,102 @@ repo changes.
 
 ---
 
-### S2 — `lib/oauth.js`: pure core (PKCE, URLs, parsers, predicates)
+### S2 — `lib/oauth.js`: pure device-flow core (builders, parsers, poll state machine)
 
 **Target files:** `extension/lib/oauth.js`, `tests/oauth-test.js`
 
 **Implementation notes:**
 
-1. `extension/lib/oauth.js` — ESM. Pure logic; the **only** introspection
-   import is `gi://GLib` (SHA-256 via
-   `GLib.compute_checksum_for_string(GLib.ChecksumType.SHA256, …)`,
-   base64 via `GLib.base64_encode`, randomness via
-   `GLib.uuid_string_random()` / `GLib.random_int` — hand-rolled crypto is
-   forbidden; document this deviation from the zero-introspection style of
-   `usage.js`/`keys.js` in a one-line comment). Exports:
-   - `generatePkce()` → `{verifier, challenge}` — verifier: 43–128 chars
-     from the RFC 7636 unreserved set; challenge =
-     base64url(SHA256(verifier)) without `=`.
-   - `generateState()` → random opaque string.
-   - `buildAuthorizationUrl({authorizationEndpoint, clientId, redirectUri,
-     challenge, state})` → URL string with `response_type=code`,
-     `code_challenge_method=S256` (param order irrelevant; tests parse the
-     query).
-   - `parseRedirectQuery(query, expectedState)` → `{kind:'code', code} |
-     {kind:'error', error} | {kind:'invalid'}` — state mismatch ⇒
-     `invalid` (possible CSRF — abort the flow, never consume the code).
-   - `parseTokenResponse(status, bodyText, nowSec)` →
-     `{kind:'ok', accessToken, refreshToken|null, expiresAt, tokenType}` |
-     `{kind:'error', error}` per the Context decision table
-     (`expires_in` → `now + expires_in`; absent → `now + 600`; missing
-     `access_token` ⇒ error).
+1. `extension/lib/oauth.js` — ESM, **pure**: zero `gi://` imports (the
+   original PKCE plan needed `gi://GLib` for SHA-256/base64 — the device
+   flow needs no crypto, so the module matches the zero-introspection style
+   of `usage.js`/`keys.js`). All protocol shape lives here, auditable in one
+   place. Exports (constants per the device-flow contract; injectable
+   overrides live on the S3/S4 seams):
+   - `OAUTH_CLIENT_ID = 'opencode-cli'`, `DEVICE_CODE_URL`,
+     `DEVICE_TOKEN_URL`, `REVOCATION_URL`, `CONSOLE_BASE`.
+   - `buildDeviceCodeRequest()` → `{client_id: OAUTH_CLIENT_ID,
+     supports_org_scope: true}`.
+   - `parseDeviceCodeResponse(status, bodyText, nowSec)` →
+     `{kind:'ok', deviceCode, userCode, verificationUri,
+     verificationUriComplete, expiresAt, intervalSec}` |
+     `{kind:'error', error}` — `expiresAt = nowSec + expires_in` (absent →
+     `nowSec + 600`); `intervalSec = interval` (absent → 5); missing
+     `device_code`/`user_code`/`verification_uri_complete` ⇒ error.
+   - `resolveVerificationUri(uri)` → absolute URL: absolute
+     (`scheme:`) passes through; leading `/` resolves against
+     `https://opencode.ai` (base origin); otherwise against
+     `https://opencode.ai/console/` — RFC 3986 semantics for the observed
+     server-relative shapes.
+   - `buildDevicePollRequest(deviceCode)` → `{grant_type:
+     'urn:ietf:params:oauth:grant-type:device_code', device_code,
+     client_id: OAUTH_CLIENT_ID}`.
+   - `buildRefreshRequest(refreshToken)` → `{grant_type: 'refresh_token',
+     refresh_token, client_id: OAUTH_CLIENT_ID}`.
+   - `buildRevocationBody(token, hint)` → `{token, token_type_hint: hint}`
+     (body shape **unverified** — best-effort, see contract).
+   - `classifyTokenResponse(status, bodyText, nowSec)` →
+     `{kind:'ok', tokens:{accessToken, refreshToken|null, expiresAt,
+     orgId?}} | {kind:'pending'} | {kind:'slow_down'} |
+     {kind:'error', error}` — 200 + `access_token` ⇒ ok
+     (`expiresAt = nowSec + expires_in`, absent → `nowSec + 600`;
+     `refresh_token` absent → `null`); 400 `authorization_pending` ⇒
+     pending; 400 `slow_down` ⇒ slow_down; `invalid_grant`,
+     `expired_token`, anything else, malformed bodies ⇒ error
+     (`{_tag, error, error_description}` shape). `pending`/`slow_down` only
+     occur on the device grant; the S3 refresh caller treats them as errors
+     (defensive).
+   - `nextPollStep({deadlineAt, intervalSec}, classification, nowSec)` →
+     `{action:'wait', forSec} | {action:'done', tokens} |
+     {action:'fail', error}` — pure poll-loop state machine: pending ⇒
+     `wait` for `intervalSec` (fail `expired` when `nowSec + forSec >
+     deadlineAt` — never sleep past the deadline); slow_down ⇒ `wait` for
+     `intervalSec + 5` **and** the raised interval persists for subsequent
+     steps (RFC 8628); ok ⇒ `done`; error ⇒ `fail`.
    - `needsRefresh({accessToken, refreshToken, expiresAt}, nowSec)` →
      boolean: true when there is a refresh token and (no access token, or
-     `nowSec >= expiresAt - 60`).
-   - `buildRevocationBody(token, hint, clientId)` → the form fields object
-     (`clientId` optional per S1).
-   - `buildTokenRequest` / `buildRefreshRequest` / `buildRegistrationBody`
-     — field objects for `postForm` (small, but keeps ALL protocol shape in
-     one auditable module).
+     `nowSec >= expiresAt - 60`) — 60 s skew, unchanged.
 2. `tests/oauth-test.js` — `gjs -m`, `print()` (stdout — S3-of-002 style),
-   failures accumulate and throw at the end. Cases:
-   - **RFC 7636 Appendix B vector:** verifier
-     `dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk` → challenge
-     `E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM` (byte-exact).
-   - verifier charset/length properties on 50 generated pairs (unreserved
-     set only, 43–128 chars, challenges differ per call).
-   - `parseRedirectQuery`: happy code, `error=` param, wrong state, missing
-     code, empty query.
-   - `parseTokenResponse`: full response with `expires_in` 3600 →
-     `expiresAt = now+3600`; without `expires_in` → `now+600`; with/without
-     `refresh_token`; non-200 error bodies (`invalid_grant`,
-     `invalid_client`, junk) → `{kind:'error'}`; missing `access_token`.
+   failures accumulate and throw at the end. Fixtures use the **S1
+   live-observed shapes** (device/code 200; `{_tag, error,
+   error_description}` errors) and the source-verified token schema
+   `{access_token, refresh_token, expires_in, org_id?}`. Cases:
+   - `parseDeviceCodeResponse`: S1 shape (server-relative URIs,
+     `expires_in=600`, `interval=5`) → ok with `expiresAt = now+600`,
+     `intervalSec=5`; absent `expires_in`/`interval` → 600/5 fallbacks;
+     missing `device_code`/`user_code`/`verification_uri_complete` → error;
+     non-200 → error.
+   - `resolveVerificationUri`: `device?code=X` →
+     `https://opencode.ai/console/device?code=X`; `/console/device?code=X`
+     → `https://opencode.ai/console/device?code=X`; absolute passthrough.
+   - `classifyTokenResponse`: `authorization_pending` body → pending;
+     `slow_down` → slow_down; success schema with `expires_in: 3600` →
+     `expiresAt = now+3600` and `refresh_token` present; success without
+     `refresh_token` → `refreshToken: null`; success without `expires_in` →
+     `now+600`; `invalid_grant`/`expired_token`/junk body/200 missing
+     `access_token` → error with the error code preserved.
+   - `nextPollStep` table: pending → `wait 5`; slow_down → `wait 10` and
+     the **next** pending wait is 10 (raised interval persists); ok →
+     `done`; terminal error → `fail`; pending near the deadline where
+     `nowSec + forSec > deadlineAt` → `fail 'expired'` (never sleeps past
+     the deadline).
    - `needsRefresh` boundary table: fresh (no), at `expiresAt-61` (no), at
      `expiresAt-60` (yes), expired (yes), no access token + refresh token
      (yes), no tokens at all (no), `expiresAt 0` with both tokens (no).
-   - URL/body builders: query/fields contain exactly the expected
-     parameter names (order-independent).
-   - Zero output from the module itself: grep for `console|log(|print(`.
-3. No network, no GSettings in this module (stores and `postForm` are
-   injected in S3).
+   - Body builders: exact JSON key sets (order-independent):
+     `buildDeviceCodeRequest`, `buildDevicePollRequest`,
+     `buildRefreshRequest`, `buildRevocationBody`.
+   - Zero output from the module itself: grep for `console|log(|print(`;
+     zero `gi://` imports.
+3. No network, no GSettings, no timers in this module (stores, `postJson`
+   and the timer are injected in S3/S4).
 
 **Acceptance criteria:**
 
-- [ ] `gjs -m tests/oauth-test.js` exits 0 printing `ALL PASS`, including the
-      byte-exact RFC 7636 vector and every `needsRefresh` boundary row.
-- [ ] `oauth.js` has exactly the sanctioned `gi://GLib` import and zero
-      logging statements (greps).
+- [ ] `gjs -m tests/oauth-test.js` exits 0 printing `ALL PASS`, including
+      every `nextPollStep` table row and every `needsRefresh` boundary row.
+- [ ] `oauth.js` has zero `gi://` imports and zero logging statements
+      (greps).
 - [ ] `./scripts/pack.sh` still passes its audit (new `lib/oauth.js` ships
       — dynamic tree-vs-zip check).
 
@@ -500,7 +601,7 @@ repo changes.
 ```bash
 cd /home/god/github.com/malyshevio/gnome-shell-opencode-indicator
 gjs -m tests/oauth-test.js && echo OAUTH-TEST-OK
-grep -nE "gi://" extension/lib/oauth.js          # expect exactly one line: gi://GLib
+grep -nE "gi://" extension/lib/oauth.js && echo 'FAIL: introspection' || echo PURE-OK
 grep -nE "console\.|\.log\(|print\(" extension/lib/oauth.js && echo 'FAIL: logging' || echo NO-LOG-OK
 ./scripts/pack.sh | tail -3
 ```
@@ -509,44 +610,52 @@ grep -nE "console\.|\.log\(|print\(" extension/lib/oauth.js && echo 'FAIL: loggi
 
 ---
 
-### S3 — `TokenManager`: single-flight refresh + revocation + fixture tests
+### S3 — `TokenManager`: single-flight refresh + best-effort revocation + fixture tests
 
 **Target files:** `extension/lib/oauth.js` (TokenManager class),
-`extension/lib/client.js` (`postForm`), `tests/oauth-manager-test.js`
+`extension/lib/client.js` (`postJson`), `tests/oauth-manager-test.js`
 
 **Implementation notes:**
 
-1. `UsageClient.postForm(url, fields, {timeoutMs, cancellable})` →
-   `{status, bodyText}`: POST with
-   `Content-Type: application/x-www-form-urlencoded` + the explicit
-   `User-Agent`; same per-request cancellable/timeout plumbing as `_get`
-   (S3-of-002 note c); `destroy()` semantics unchanged. Nothing about the
-   request may be logged (module has no logging at all).
+1. `UsageClient.postJson(url, bodyObj, {timeoutMs, cancellable})` →
+   `{status, bodyText}`: POST with `Content-Type: application/json` (body
+   `JSON.stringify(bodyObj)`) + the explicit `User-Agent`; same per-request
+   cancellable/timeout plumbing as `_get` (S3-of-002 note c); `destroy()`
+   semantics unchanged. Nothing about the request may be logged (module has
+   no logging at all). (`postForm` is retired — all traffic is JSON.)
 2. `TokenManager` (in `lib/oauth.js`) — constructor takes injected seams:
-   `{getTokens, setTokens, clearTokens, postForm, nowSec, tokenEndpoint,
-   clientId?}` where `getTokens()` → `{accessToken, refreshToken, expiresAt}`
-   and `setTokens(partial)` persists (extension: GSettings, access token
-   written last). Methods:
+   `{getTokens, setTokens, clearTokens, postJson, nowSec, deviceTokenEndpoint,
+   revocationEndpoint, clientId = OAUTH_CLIENT_ID}` where `getTokens()` →
+   `{accessToken, refreshToken, expiresAt}` and `setTokens(partial)`
+   persists (extension: GSettings, access token written last). Methods:
    - `getValidAccessToken()` → the four result kinds of Context decision 4.
      Single-flight: while a refresh is in flight, further calls await the
      same promise. Uses `needsRefresh` + `buildRefreshRequest` +
-     `parseTokenResponse`; rotation-aware persist; `invalid_grant`/
-     `invalid_client` ⇒ `clearTokens()` + `auth-expired`; transport/5xx ⇒
-     `network-error` (tokens kept).
-   - `revokeAndWipe()` → revokes refresh then access token (bodies via
-     `buildRevocationBody`, `postForm`, **any** result tolerated) and calls
-     `clearTokens()` **unconditionally**; resolves when done (never throws).
+     `classifyTokenResponse`; rotation-aware persist; `invalid_grant`/
+     `expired_token` ⇒ `clearTokens()` + `auth-expired`; transport/5xx/
+     malformed/`pending`/`slow_down`-on-refresh ⇒ `network-error` (tokens
+     kept).
+   - `revokeAndWipe()` → **best-effort**: two POSTs to
+     `revocationEndpoint` (refresh-hint then access-hint, bodies via
+     `buildRevocationBody`, `postJson`; the body shape is **unverified** —
+     the CLI never calls this endpoint), **any** result tolerated (status
+     or transport failure), then `clearTokens()` **unconditionally**;
+     resolves when done (never throws).
 3. `tests/oauth-manager-test.js` — `gjs -m` with a **local**
    `Soup.Server` fixture token endpoint on `127.0.0.1` (the S3-of-002
    `pause()`-correct pattern; dummy tokens only —
-   `dummy-access-token-m3`, `dummy-refresh-token-m3`):
+   `dummy-access-token-m3`, `dummy-refresh-token-m3`; success/error bodies
+   in the S1/source-verified shapes):
    - happy refresh: expired tokens → one POST (fixture log `REQ=1`),
-     new access token stored, `expiresAt` advanced, result `ok`.
+     request JSON has `grant_type=refresh_token`, `client_id: 'opencode-cli'`
+     and `Content-Type: application/json` + `User-Agent` headers; new access
+     token stored, `expiresAt` advanced, result `ok`.
    - rotation: fixture returns a new `refresh_token` → `setTokens` received
      it; fixture returns **no** `refresh_token` → old one kept.
-   - `invalid_grant` → `clearTokens()` called, result `auth-expired`.
-   - 500 / transport refusal (`127.0.0.1:1`) → `network-error`,
-     `clearTokens()` NOT called.
+   - `invalid_grant` (S1 error shape `{_tag, error, error_description}`) →
+     `clearTokens()` called, result `auth-expired`.
+   - 500 / transport refusal (`127.0.0.1:1`) / malformed body →
+     `network-error`, `clearTokens()` NOT called.
    - **single-flight:** two concurrent `getValidAccessToken()` with an
      expired session against a slow fixture (paused message) → exactly one
      fixture request, both callers get the same result.
@@ -579,68 +688,71 @@ traffic).
 
 ---
 
-### S4 — `lib/signin.js`: sign-in flow (loopback listener + exchange) + tests
+### S4 — `lib/signin.js`: device-flow sign-in (no listener) + tests
 
 **Target files:** `extension/lib/signin.js`, `tests/signin-test.js`
 
 **Implementation notes:**
 
 1. `extension/lib/signin.js` — `SignInFlow` class, injected seams
-   (`openUrl`, `postForm`, `tokenEndpoint`, `registrationEndpoint?`,
-   `clientId?`, `nowSec`, `timeoutMs = 300000`) so the whole flow is testable
-   without a browser or the real AS:
+   (`openUrl`, `postJson`, `nowSec`, `setTimer`/`clearTimer`,
+   `deviceCodeEndpoint`, `deviceTokenEndpoint`, `onWaiting?`) so the whole
+   flow is testable without a browser or the real AS:
    - `run()` → `{kind:'ok', tokens} | {kind:'error', error} |
-     {kind:'timeout'} | {kind:'cancelled'}`.
-   - Bind a `Soup.Server` to `127.0.0.1:0` (ephemeral port) with a
-     `/callback` handler in the **proven `pause()` style** (sprint-002 S3
-     gotcha: the handler receives a `Soup.ServerMessage`; return without
-     `pause()` and it is finalized immediately). Handler: `pause()` →
-     `parseRedirectQuery` against the pending state → respond 200 with a
-     tiny "You can close this window" HTML page (or 400 on mismatch) →
-     `unpause()` → resolve the pending promise; wrong paths get 404 and the
-     flow keeps waiting. State mismatch ⇒ abort the flow (`error`), never
-     exchange the code.
-   - `redirectUri = http://127.0.0.1:<port>/callback`; PKCE + state from
-     `lib/oauth.js`; open the authorize URL via `openUrl(uri)`
-     (production: `Gio.AppInfo.launch_default_for_uri`; throws ⇒
-     `{kind:'error', error:'launch-failed'}`).
-   - On callback code: exchange via `postForm(tokenEndpoint,
-     buildTokenRequest(...))` + `parseTokenResponse` → `{kind:'ok', tokens}`.
-     If S1 says registration is mandatory and no `clientId` is configured:
-     `postForm(registrationEndpoint, buildRegistrationBody(...))` first
-     (HTTP 201 JSON → `client_id` field; response handling reports field
-     names in tests, values only into `setTokens`-adjacent storage).
-   - Timeout: one `GLib.timeout_add` (300 s) → `run()` resolves `timeout`,
-     server torn down. **Every path tears the server and removes the timer**
-     (pair `timeout_add`/`source_remove` — the S6-of-002 audit style). The
-     class never logs (zero output statements).
-2. `tests/signin-test.js` — `gjs -m`, fully offline (fixture token endpoint +
-   fixture registration endpoint as local `Soup.Server`s; `openUrl` seam
-   replaced by a fake that immediately issues the `/callback` GET against the
-   real listener with a code or an error):
-   - happy path → `ok` with tokens from the fixture (dummy literals), and the
-     token POST carried `code_verifier` matching the challenge (fixture
-     recomputes SHA-256 and asserts the match — end-to-end PKCE proof).
-   - `error=` redirect, wrong-state redirect (flow aborts, **no** token POST
-     in the fixture log), 404 noise before the callback does not break the
-     flow.
-   - exchange error (`invalid_grant`) → `{kind:'error'}`.
-   - timeout path (2 s timeout fixture) → `timeout`, server port freed
-     (re-bind succeeds), no pending sources.
-   - registration path (fixture returns 201 + `client_id`) → `client_id`
-     surfaced; registration 4xx → `{kind:'error'}`.
-   - the callback response is a 200 HTML page (asserted by the fake browser),
-     covering the `pause()`/`unpause()` handler end-to-end.
+     {kind:'timeout'} | {kind:'cancelled'}`; `cancel()` aborts (user closes
+     prefs / extension disable).
+   - Step 1: `postJson(deviceCodeEndpoint, buildDeviceCodeRequest())` →
+     `parseDeviceCodeResponse`; error → `{kind:'error', error}`.
+   - Step 2: hand the human the result — call
+     `onWaiting({verificationUriComplete: resolveVerificationUri(…),
+     userCode, launchFailed})` and open the browser via
+     `openUrl(resolvedUri)` (production:
+     `Gio.AppInfo.launch_default_for_uri`). **A launch failure does NOT
+     abort the flow** — it sets `launchFailed: true` in the `onWaiting`
+     payload (prefs shows the manual-approval strings) and the flow keeps
+     polling; the human can always approve manually via `user_code`.
+   - Step 3: poll loop driven by `nextPollStep` (S2) — `setTimer` waits
+     `intervalSec` (first poll after one `interval`, never faster), then
+     `postJson(deviceTokenEndpoint, buildDevicePollRequest(deviceCode))` →
+     `classifyTokenResponse` → `nextPollStep`; `slow_down` raises the
+     interval by 5 s; deadline = the device code's `expiresAt` (`expires_in`
+     ≈ 600 s) → `{kind:'timeout'}` (the S2 state machine never sleeps past
+     it); terminal error → `{kind:'error', error}`.
+   - **Every path tears down**: `clearTimer` on the pending timer, abort any
+     in-flight request via a `Cancellable`, and no source survives
+     `run()`'s resolution (pair `setTimer`/`clearTimer` — the S6-of-002
+     audit style). The class never logs (zero output statements).
+2. `tests/signin-test.js` — `gjs -m`, fully offline: loopback `Soup.Server`
+   fixtures for `deviceCodeEndpoint`/`deviceTokenEndpoint` (S3-of-002
+   `pause()` pattern; scripted per-request responses in the S1 shapes), a
+   **fake timer seam** (manual advance — asserts wait durations exactly, no
+   real 5 s sleeps), and a fake `openUrl`:
+   - happy path: fixture answers pending, pending, slow_down, ok →
+     `{kind:'ok', tokens}` with the fixture's dummy literals; poll waits
+     asserted as 5, 5, 10 (slow_down raises and persists); fixture request
+     JSON keys asserted (`grant_type`, `device_code`, `client_id`).
+   - `openUrl` receives the **resolved absolute** URI for a server-relative
+     `verification_uri_complete` (fixture value) — end-to-end resolution
+     proof; `onWaiting` payload carries `userCode`.
+   - device/code 4xx/5xx → `{kind:'error'}`; terminal `invalid_grant` on a
+     poll → `{kind:'error'}`, **no further polls** (fixture log).
+   - deadline: fixture `expires_in: 2` + always-pending polls →
+     `{kind:'timeout'}` at the deadline (fake clock), no further polls.
+   - `cancel()` mid-wait → `{kind:'cancelled'}`, zero further polls, fake
+     timer queue empty (teardown proof).
+   - `openUrl` throws → flow continues (`launchFailed: true` delivered via
+     `onWaiting`), and a later ok poll still resolves `{kind:'ok'}`.
+   - print `PASS <name>` lines + `ALL PASS`; dummy literals only in output.
 
 **Acceptance criteria:**
 
 - [ ] `gjs -m tests/signin-test.js` exits 0, `ALL PASS`, including the
-      PKCE verifier-match proof and the wrong-state-aborts case (fixture log
-      shows **0** token POSTs in that case).
-- [ ] Listener teardown is proven on every path (re-bind of the same port
-      after each case, or server-disposed assertion) — no orphan `Soup.Server`.
-      Runtime check where possible: timer sources paired
-      (`find_source_by_id` under bare gjs works too).
+      wait-duration assertion (5/5/10 s), the deadline case, and the cancel
+      teardown case (zero polls and zero pending timers after each
+      resolution).
+- [ ] No `Soup.Server`/listener exists in `signin.js` (grep for
+      `Soup.Server` in production files prints nothing) — the only sockets
+      are the S3/S4 test fixtures.
 - [ ] Zero logging statements in `signin.js` (grep).
 
 **Verification (runnable):**
@@ -649,6 +761,7 @@ traffic).
 cd /home/god/github.com/malyshevio/gnome-shell-opencode-indicator
 gjs -m tests/signin-test.js && echo SIGNIN-TEST-OK
 grep -nE "console\.|\.log\(|print\(" extension/lib/signin.js && echo 'FAIL: logging' || echo NO-LOG-OK
+grep -n "Soup.Server" extension/lib/signin.js && echo 'FAIL: listener' || echo NO-LISTENER-OK
 ```
 
 **Dev loop:** `gjs -m` only — no shell, no browser (the `openUrl` seam makes
@@ -664,10 +777,11 @@ the flow headless; the real browser run is S7).
 
 **Implementation notes:**
 
-1. Schema: add the four keys of Context "GSettings schema additions"
+1. Schema: add the three keys of Context "GSettings schema additions"
    (`oauth-access-token` `s`, `oauth-refresh-token` `s`, `oauth-expires-at`
-   `x` default `0`, `oauth-client-id` `s`). Recompile
-   `glib-compile-schemas --strict`. Do not rename existing keys.
+   `x` default `0`). **No `oauth-client-id` key** — the client id is the
+   constant `OAUTH_CLIENT_ID` in `lib/oauth.js` (design decision 1).
+   Recompile `glib-compile-schemas --strict`. Do not rename existing keys.
 2. `lib/keys.js` — insert step 2 (before the `key-auto-detect` gate):
    - New optional injection `getOauthCredential` —
      `async () => ({key} | {error: 'auth-expired'|'network-error'} | null)`.
@@ -692,8 +806,8 @@ the flow headless; the real browser run is S7).
 
 **Acceptance criteria:**
 
-- [ ] `glib-compile-schemas --strict` exits 0 and all four new keys read
-      back their defaults via `gsettings` (`''`, `''`, `0`, `''`).
+- [ ] `glib-compile-schemas --strict` exits 0 and all three new keys read
+      back their defaults via `gsettings` (`''`, `''`, `0`).
 - [ ] `gjs -m tests/keys-test.js` exits 0 `ALL PASS` — all sprint-002
       assertions still green **plus** every new bullet.
 - [ ] `keys.js` remains zero-logging and `gi://`-free (greps).
@@ -720,14 +834,14 @@ the symlinked checkout) — no shell restart.
 **Implementation notes:**
 
 1. `enable()`: build `this._tokenManager = new TokenManager({getTokens,
-   setTokens, clearTokens, postForm: (url, fields, opts) =>
-   this._client.postForm(url, fields, opts), nowSec: () =>
-   Math.floor(Date.now()/1000), tokenEndpoint: TOKEN_ENDPOINT,
-   clientId: settings.get_string('oauth-client-id') || undefined})` with
-   GSettings store seams (read all keys; `setTokens` writes
-   `oauth-expires-at`/`oauth-refresh-token` first and `oauth-access-token`
-   **last**; `clearTokens` sets `''`/`''`/`0`/`''` — note: `oauth-client-id`
-   is wiped too on sign-out; on refresh it is untouched).
+   setTokens, clearTokens, postJson: (url, body, opts) =>
+   this._client.postJson(url, body, opts), nowSec: () =>
+   Math.floor(Date.now()/1000), deviceTokenEndpoint: DEVICE_TOKEN_URL,
+   revocationEndpoint: REVOCATION_URL})` (client id is the module constant
+   `OAUTH_CLIENT_ID` — no settings read) with GSettings store seams (read
+   the three keys; `setTokens` writes `oauth-expires-at`/
+   `oauth-refresh-token` first and `oauth-access-token` **last**;
+   `clearTokens` sets `''`/`''`/`0`).
 2. `_refresh()`: pass `getOauthCredential: () =>
    this._tokenManager.getValidAccessToken()` into `resolveKey`; map the
    resolver result as today plus: `errorKind` present →
@@ -748,8 +862,9 @@ the symlinked checkout) — no shell restart.
    continuation touches actors after disable (liveness-token pattern).
 5. Test-only seams for the harness (S5-of-002 precedent, no production
    logic): mutable endpoint fields on `stateObj._tokenManager`
-   (`_tokenEndpoint`) and the client base URL already injectable — so the
-   harness can run the whole chain against loopback fixtures.
+   (`_deviceTokenEndpoint`, `_revocationEndpoint`) and the client base URL
+   already injectable — so the harness can run the whole chain against
+   loopback fixtures.
 
 **Acceptance criteria:**
 
@@ -762,8 +877,8 @@ the symlinked checkout) — no shell restart.
       (`TREQ=0 UREQ=1`).
 - [ ] Fixture token endpoint answers `invalid_grant` → popup shows the
       exact `Sign-in expired or invalid` / `Sign in again in Preferences`
-      strings (Eval'd status-row labels, string comparison), the four oauth
-      keys are wiped (`gsettings` reads `''`/`''`/`0`/`''`), `_state.kind
+      strings (Eval'd status-row labels, string comparison), the three oauth
+      keys are wiped (`gsettings` reads `''`/`''`/`0`), `_state.kind
       === 'auth-expired'`.
 - [ ] Single-flight end-to-end: two `_refresh()` calls while the fixture
       token POST is paused → one `TREQ`, one `UREQ`.
@@ -798,7 +913,7 @@ token literals only in GSettings during these tests; wiped by the wrapper.
 
 ---
 
-### S7 — Manual-in-the-loop: real sign-in, forced refresh, sign-out, clean-profile proof
+### S7 — Manual-in-the-loop: real device-flow sign-in, forced refresh, sign-out, clean-profile proof
 
 **Target files:** none in the repo (evidence + "Coder feedback");
 manual-in-the-loop in the **real session** + one assisting harness run.
@@ -810,41 +925,46 @@ manual-in-the-loop in the **real session** + one assisting harness run.
    `api-key = ''`, `key-auto-detect = false`. Verify beforehand via the
    resolver that no source fires (`none` state in the popup).
 2. **Real sign-in (human):** open prefs (`gnome-extensions prefs`) →
-   "Sign in with OpenCode…" → browser opens → approve → prefs shows
-   `Signed in`. Then:
+   "Sign in with OpenCode…" → the browser opens at `verification_uri_complete`
+   (device approval page; `user_code` shown in prefs as the fallback) →
+   approve → within one poll `interval` prefs shows `Signed in`. Then:
    - Objective evidence (harness, throwaway shell — tokens flow via dconf,
      so the throwaway extension resolves them too): popup `_state.kind
      === 'ok'`, `_state.source === 'oauth'`, three bars == a fresh reference
-     `/usage` fetch (the S8-of-002 §A compare pattern; percents are not
-     secrets). **This is ROADMAP acceptance (a)**.
-3. **Forced refresh (robot, ≤ 3 requests):** `gsettings … set …
-   oauth-expires-at <now-100>` → next refresh triggers a real
-   `refresh_token` POST → `/usage` again with the rotated access token →
-   popup `ok`. Record `refreshed=yes`, `rotated=yes/no` (in-memory compare),
-   `expires_in` value — **never token values**. **This is acceptance (b).**
-4. **Sign-out (human):** prefs "Sign out" → assert: revocation POSTs hit the
-   server (server-side effect is not directly observable; the wipe is) and
-   the four keys read `''`/`''`/`0`/`''` via `gsettings` **and**
-   `dconf read` (acceptance (c) core), popup falls back to the `none`/
-   auto-detect state after the change signal. Then re-enable auto-detect
-   (`key-auto-detect = true`, `api-key = ''`) to leave the machine in its
-   normal state.
+     `/usage` fetch with the OAuth Bearer (the S8-of-002 §A compare pattern;
+     percents are not secrets). **This is ROADMAP acceptance (a)** and the
+     S1 pending row's live re-confirmation of `/usage`.
+3. **Forced refresh (robot, ≤ 2 live operations):** `gsettings … set …
+   oauth-expires-at <now-100>` → the next `_refresh()` performs a real
+   `refresh_token` grant at `/console/auth/device/token` → `/usage` again
+   with the rotated access token → popup `ok`. Record `refreshed=yes`,
+   `rotated=yes/no` (in-memory compare of the refresh token before/after),
+   `expires_in` value — **never token values**. **This is acceptance (b)**
+   and settles the contract table's "rotation — source-verified only" row.
+4. **Sign-out (human):** prefs "Sign out" → assert: the best-effort
+   revocation POSTs fire (server-side effect is not observable — note that
+   in the transcript) and the three keys read `''`/`''`/`0` via `gsettings`
+   **and** `dconf read` (acceptance (c) core), popup falls back to the
+   `none`/auto-detect state after the change signal. Then re-enable
+   auto-detect (`key-auto-detect = true`, `api-key = ''`) to leave the
+   machine in its normal state.
 5. **Optional re-sign-in** at the human's choice if they want to keep using
-   the extension via OAuth afterwards (~2 requests; note it in the
+   the extension via OAuth afterwards (≈ 1 operation; note it in the
    transcript) — otherwise the machine ends the sprint signed out.
 6. Redaction sweep over the whole transcript + journal: token patterns built
    in memory from the dconf values **before the wipe** (capture them in the
    python process only), counts only — must be 0 everywhere (acceptance (d)
-   evidence).
+   evidence). `device_code` values count as credential material; `user_code`
+   values are display material (allowed).
 
 **Acceptance criteria:**
 
-- [ ] With `api-key=''` + `key-auto-detect=false`, the browser sign-in alone
-      yields `ok` bars with `_state.source === 'oauth'` and the reference
-      compare matches (ROADMAP acceptance (a)).
+- [ ] With `api-key=''` + `key-auto-detect=false`, the browser device-flow
+      sign-in alone yields `ok` bars with `_state.source === 'oauth'` and
+      the reference compare matches (ROADMAP acceptance (a)).
 - [ ] Forced expiry → automatic refresh → `ok` again without any user
       action; `rotated` answer recorded (acceptance (b)).
-- [ ] After Sign out: all four oauth keys empty in both `gsettings` and
+- [ ] After Sign out: all three oauth keys empty in both `gsettings` and
       `dconf` (acceptance (c)).
 - [ ] Zero token-material hits in journal + evidence (acceptance (d)
       evidence for the verdict).
@@ -854,7 +974,8 @@ S6; the compare script is the S8-of-002 `reference.js` pattern pointed at
 the oauth Bearer. Every step's output lands in `/tmp/opencode/m3-s7/`.
 
 **Dev loop:** real session for the browser steps (prefs is hot — window
-reopen re-imports); harness for the objective reads. ~6–8 live requests.
+reopen re-imports); harness for the objective reads. ≤ 6 live operations
+(budget table).
 
 ---
 
@@ -875,7 +996,7 @@ reports, the planner records the verdict).
      (`refreshed=yes`); plus the S3/S6 fixture proofs of rotation and
      single-flight.
    - **(c) revocation/logout leaves no tokens on disk** — after sign-out:
-     `gsettings get` ×4 + `dconf read` ×4 are empty; a repo+`/tmp`+journal
+     `gsettings get` ×3 + `dconf read` ×3 are empty; a repo+`/tmp`+journal
      scan finds no token-material file content (the in-memory pattern
      count); `tests/fixtures/` and evidence contain only dummy literals.
    - **(d) no token material in logs** — the redaction-safe count over
@@ -893,7 +1014,7 @@ reports, the planner records the verdict).
    `lib/signin.js` in the zip (dynamic check), nothing from `tests/`. If an
    install smoke runs: **unlink the dev symlink first** (S7-of-002 incident),
    restore with `./scripts/install-dev.sh`.
-4. Test-data reset: the four oauth keys at their pre-sprint values (empty
+4. Test-data reset: the three oauth keys at their pre-sprint values (empty
    unless the human re-signed in at S7 step 5), `api-key ''`,
    `key-auto-detect true`, `polling-interval 300`, dev symlink intact, repo
    tree clean (harness/evidence in `/tmp/opencode/m3-s8/`).
@@ -921,10 +1042,10 @@ S6's Eval snippets and S7's compare script); final summary pasted into
 
 | Task | Files touched | Reload path |
 |---|---|---|
-| S1 | — (probe scripts in `/tmp/opencode/m3-s1/`) | `gjs -m` scripts; manual browser click for probe B |
+| S1 | — (probe scripts in `/tmp/opencode/m3-s1/`) | ✅ done (history) — `gjs -m` scripts; manual browser click for probe B |
 | S2 | `lib/oauth.js`, `tests/` | `gjs -m tests/oauth-test.js` — no shell |
 | S3 | `lib/oauth.js`, `lib/client.js`, `tests/` | `gjs -m tests/oauth-manager-test.js` — no shell (loopback fixtures) |
-| S4 | `lib/signin.js`, `tests/` | `gjs -m tests/signin-test.js` — no shell (loopback fixtures, fake browser) |
+| S4 | `lib/signin.js`, `tests/` | `gjs -m tests/signin-test.js` — no shell (loopback fixtures, fake timer + `openUrl` seams) |
 | S5 | schema, `lib/keys.js`, `tests/` | `gjs -m` + `glib-compile-schemas` — no shell |
 | S6 | `extension.js` (+ maybe `lib/usage.js` hint string) | **Headless fresh-process harness per JS edit** (dconf snapshot/restore wrapper) |
 | S7 | — | Real session (prefs hot; browser manual) + one assisting harness run |
@@ -936,19 +1057,20 @@ Log watching throughout (real session, read-only):
 
 ## Risks / open questions
 
-1. **AS behavior unknowns (S1 resolves; defaults are defensive):**
-   unregistered public clients may be rejected (`invalid_client`) → dynamic
-   registration becomes mandatory (default fallback: **per-sign-in
-   registration** with the exact dynamic-port `redirect_uri`, storing
-   `client_id`; costs 1 request per sign-in). If the AS requires exact
-   redirect-port matching and rejects per-flow registration → blocker to
-   planner. If the token response lacks `refresh_token`, acceptance (b) is
-   at risk → blocker to planner (try `scope` variants only with planner
-   sign-off).
-2. **`client_secret` in a registration response** for a public client would
-   be odd; if issued **and** required at the token endpoint (contradicting
-   `token_endpoint_auth_methods: none`) → blocker to planner before anything
-   is stored (AGENTS secrets rule; a 5th GSettings key would be needed).
+1. **Device-flow residues** (S1 closed the big unknowns; these remain):
+   revocation call semantics + body shape are **unverified** (the CLI never
+   calls `revocation_endpoint`) — the plan sends a best-effort JSON
+   `{token, token_type_hint}` and tolerates any outcome, so a wrong shape
+   cannot break acceptance (c) (the wipe is unconditional), only the
+   best-effort hardening; refresh rotation and the success-token schema are
+   **source-verified only** — S7 records `rotated=yes/no` live within
+   budget. (The original plan's registration / `client_secret` /
+   redirect-port risks are **retired** — S1 blocker verdicts: moot / not
+   triggered / consent page rejects probe-registered clients structurally.)
+2. **`supports_org_scope: true` follows the CLI** (S1); `org_id?` in the
+   token response is ignored in M3 (no org UI). If the API later requires
+   an org header or scopes per call, that surfaces as `auth-expired`/4xx —
+   flag to planner (M4+ scope), don't improvise headers.
 3. **Access token on `/usage` is verified but undocumented** (research) —
    the `oc_sk_` key chain remains the fallback (resolver keeps all M2
    sources below OAuth). If the AS revokes session tokens' `/usage` access
@@ -965,19 +1087,24 @@ Log watching throughout (real session, read-only):
    applies to **every** throwaway session — the snapshot/restore wrapper is
    mandatory, not optional.
 6. **Prefs process lifetime:** the flow dies if the user closes the prefs
-   dialog mid-sign-in (browser redirect fails harmlessly). Accepted UX;
-   the timeout (300 s) and the `Waiting for browser…` state are the
+   dialog mid-sign-in — `cancel()` tears the poll timers down and the
+   pending device code expires harmlessly server-side (600 s TTL), no
+   tokens written. Accepted UX; the `expires_in` deadline (600 s) and the
+   `Waiting for browser…`/`Waiting for approval…` states are the
    mitigation. If the `org.gnome.Shell.Extensions` service's ~2 s exit rule
    ever bites earlier than the dialog close (unexpected), the flow must move
    to a `Gio.Subprocess`-free redesign — flag to planner, don't improvise.
 7. **Browser launch from the prefs service** (`Gio.AppInfo.launch_default_for_uri`)
    is unverified in a throwaway/headless session — expected to work in the
-   real session only; S7 is the proof. Failure mode is a `launch-failed`
-   subtitle, not a crash.
-8. **CF 1010 on the token/registration/revocation endpoints** (same
-   Cloudflare front-end): `postForm` MUST send the explicit User-Agent; if
-   probes hit `error code: 1010`, report to planner (UA policy change is a
-   planner/orchestrator decision — never rotate UAs silently).
+   real session only; S7 is the proof. Failure mode is not a crash: the
+   flow keeps polling with `launchFailed: true`, and the human approves
+   manually via the shown `verification_uri_complete` + `user_code`.
+8. **CF 1010 on the device/revocation endpoints** (same Cloudflare
+   front-end): `postJson` MUST send the explicit User-Agent; S1's 10
+   requests (including both `/auth/device/*` endpoints) never triggered CF
+   with a descriptive UA — keep it that way. If `error code: 1010` ever
+   appears, report to planner (UA policy change is a planner/orchestrator
+   decision — never rotate UAs silently).
 9. **dconf plaintext tokens** (flagged deviation, design decision 1):
    consistent with the existing `api-key` convention and AGENTS; libsecret
    hardening is post-1.0 and would be a planner-led deviation.
@@ -986,9 +1113,12 @@ Log watching throughout (real session, read-only):
     unavailable during the cycle, S7/S8 browser-bound bullets block the
     verdict on acceptance (a)/(b)/(c) — say so, don't substitute fixture
     evidence for them silently.
-11. **Politeness:** S1 ≤ 10, S7 ≤ 8, S8 ≤ 10 live one-shots (regression
-    re-runs counted in — sprint-002 overran by re-running; cut optional
-    re-runs first, never run a loop of live requests).
+11. **Politeness:** S1 is closed at 10/10. The remaining sprint has **≲ 10
+    live operations** (S7 ≤ 6, S8 ≤ 4; budget table above); the RFC 8628
+    poll loop is the single sanctioned bounded sequence (≥ 5 s spacing,
+    `expires_in` deadline) and counts as one operation. Regression re-runs
+    count in — sprint-002 overran by re-running; cut optional re-runs
+    first, never run any other loop of live requests.
 12. **`tests/` never ships** — pack root is `extension/`; the dynamic audit
     covers `lib/oauth.js`/`lib/signin.js` automatically. Dummy token
     literals in tests/fixtures are safe by construction.
@@ -999,6 +1129,12 @@ Log watching throughout (real session, read-only):
     source) keeps the module pure — if the hint string can live in
     `extension.js`'s `STATUS_LABELS` area instead, prefer that (fewer pure-
     module changes); decide at implementation and record it.
+15. **Server-relative verification URI resolution** (`resolveVerificationUri`):
+     S1 observed server-relative shapes only. The resolver passes absolute
+     URIs through and handles origin-relative + console-relative forms (RFC
+     3986); an empty/unparseable value is rejected in
+     `parseDeviceCodeResponse` → `Sign-in failed` subtitle, not a crash. If
+     a new URI shape ever appears, fix the resolver — flag to planner.
 
 ## Coder feedback / blockers (coder fills during execution)
 
