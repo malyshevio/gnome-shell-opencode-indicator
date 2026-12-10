@@ -1,8 +1,10 @@
 // Pure protocol core for the OpenCode Console device flow (the mechanism the
 // official CLI uses; S1-verified 2026-12-10, sprint-003 Context): request
-// builders, response parsers, the RFC 8628 poll state machine and the token
-// refresh rule. No introspection imports, no I/O, no timers and no output, so
-// the same file runs under bare `gjs -m` fixture tests and in the shell.
+// builders, response parsers, the RFC 8628 poll state machine, the token
+// refresh rule and the TokenManager that owns the session lifecycle (all I/O
+// injected). No introspection imports, no I/O of its own, no timers and no
+// output, so the same file runs under bare `gjs -m` fixture tests and in the
+// shell.
 //
 // Credential discipline: `device_code`, `access_token` and `refresh_token` are
 // secret material. They are only carried through this module; error results are
@@ -43,6 +45,11 @@ const SLOW_DOWN_INCREMENT_SEC = 5;
 
 // Refresh the access token this long before it expires (clock-skew margin).
 const REFRESH_SKEW_SEC = 60;
+
+// Refresh and revocation exchanges are small JSON round trips that run on the
+// resolver's critical path: a hung request must not stall the caller for the
+// session-wide 30 s network timeout.
+const DEFAULT_TOKEN_TIMEOUT_MS = 15000;
 
 const DEVICE_GRANT_TYPE = 'urn:ietf:params:oauth:grant-type:device_code';
 const REFRESH_GRANT_TYPE = 'refresh_token';
@@ -235,6 +242,187 @@ export function needsRefresh(tokens, nowSec) {
     if (typeof expiresAt !== 'number' || !Number.isFinite(expiresAt) || expiresAt === 0)
         return false;
     return nowSec >= expiresAt - REFRESH_SKEW_SEC;
+}
+
+/**
+ * Access-token lifecycle around the device-flow session: refresh-before-use
+ * with a single-flight guard, rotation-aware persistence, and sign-out
+ * (best-effort revocation followed by an unconditional local wipe).
+ *
+ * Every environment access is injected, so the same class runs under bare
+ * `gjs -m` with loopback fixture servers and inside the shell:
+ * - getTokens() -> {accessToken, refreshToken, expiresAt} (epoch seconds;
+ *   expiresAt 0 = no expiry information)
+ * - setTokens({accessToken, refreshToken, expiresAt}) -> persists the triple
+ *   (the extension writes the access token last — the commit marker)
+ * - clearTokens() -> wipes all stored session keys
+ * - postJson(url, bodyObj, {timeoutMs}) -> {status, bodyText} (UsageClient)
+ * - nowSec() -> epoch seconds
+ * - deviceTokenEndpoint / revocationEndpoint -> the contract URLs
+ * - clientId -> the fixed public Console client id (injectable for tests)
+ *
+ * getValidAccessToken() resolves
+ *   {kind:'ok', token} | {kind:'auth-expired'} | {kind:'network-error'} |
+ *   {kind:'none'}
+ * (design decision 4). Credential discipline: no token value, body text or
+ * transport detail is ever embedded in a result, and this module has no output
+ * statements of any kind.
+ */
+export class TokenManager {
+    constructor({
+        getTokens,
+        setTokens,
+        clearTokens,
+        postJson,
+        nowSec = () => Math.floor(Date.now() / 1000),
+        deviceTokenEndpoint = DEVICE_TOKEN_URL,
+        revocationEndpoint = REVOCATION_URL,
+        clientId = OAUTH_CLIENT_ID,
+        timeoutMs = DEFAULT_TOKEN_TIMEOUT_MS,
+    } = {}) {
+        this._getTokens = getTokens;
+        this._setTokens = setTokens;
+        this._clearTokens = clearTokens;
+        this._postJson = postJson;
+        this._nowSec = nowSec;
+        this._deviceTokenEndpoint = deviceTokenEndpoint;
+        this._revocationEndpoint = revocationEndpoint;
+        this._clientId = clientId;
+        this._timeoutMs = timeoutMs;
+        // In-flight refresh shared by concurrent callers (single-flight).
+        this._refreshPromise = null;
+    }
+
+    /**
+     * The access token to use right now, refreshing first when
+     * `needsRefresh` says the stored one is missing or within the 60 s skew.
+     * Concurrent callers share one in-flight refresh: a second refresh would
+     * burn a rotating refresh token. A refresh that hits `invalid_grant` /
+     * `expired_token` wipes the session (`auth-expired`); any transport,
+     * 5xx, malformed or unexpected answer keeps the tokens (`network-error`,
+     * retry later).
+     */
+    async getValidAccessToken() {
+        if (this._refreshPromise !== null)
+            return this._refreshPromise;
+
+        const tokens = this._readTokens();
+        if (!needsRefresh(tokens, this._nowSec()))
+            return isNonEmptyString(tokens.accessToken)
+                ? {kind: 'ok', token: tokens.accessToken}
+                : {kind: 'none'};
+
+        this._refreshPromise = this._refresh(tokens);
+        try {
+            return await this._refreshPromise;
+        } finally {
+            this._refreshPromise = null;
+        }
+    }
+
+    /**
+     * Sign out: best-effort RFC 7009-style revocation of the refresh token and
+     * then the access token, followed by an unconditional local wipe. The
+     * revocation body shape is unverified (the CLI never calls the endpoint),
+     * so ANY answer — status, error body, transport failure, timeout — is
+     * tolerated; only a broken storage seam can reject.
+     */
+    async revokeAndWipe() {
+        const tokens = this._readTokens();
+        // Refresh first: a cascading server invalidates the matching access
+        // token with it; the second call covers servers that do not cascade.
+        await this._revoke(tokens.refreshToken, TOKEN_HINT_REFRESH);
+        await this._revoke(tokens.accessToken, TOKEN_HINT_ACCESS);
+        this._wipe();
+    }
+
+    // --- internals ----------------------------------------------------------
+
+    async _refresh(tokens) {
+        const refreshToken = tokens.refreshToken;
+        if (!isNonEmptyString(refreshToken))
+            return {kind: 'none'};
+        if (typeof this._postJson !== 'function')
+            throw new Error('TokenManager: postJson seam is required');
+
+        let res;
+        try {
+            res = await this._postJson(
+                this._deviceTokenEndpoint,
+                {...buildRefreshRequest(refreshToken), client_id: this._clientId},
+                {timeoutMs: this._timeoutMs});
+        } catch {
+            // Transport failure or timeout: the stored session may still be
+            // good (server hiccup, offline), so the tokens stay for a retry.
+            return {kind: 'network-error'};
+        }
+
+        if (res === null || typeof res !== 'object' ||
+            typeof res.status !== 'number' || typeof res.bodyText !== 'string')
+            return {kind: 'network-error'};
+
+        // Expiry is computed from the post-response clock, not the pre-request
+        // one, so a slow exchange does not shorten the token's lifetime.
+        const classification = classifyTokenResponse(res.status, res.bodyText, this._nowSec());
+
+        if (classification.kind === 'ok') {
+            const fresh = classification.tokens;
+            // Rotation-aware: persist a returned refresh token, keep the
+            // stored one otherwise (rotation is optional server-side).
+            this._persist({
+                accessToken: fresh.accessToken,
+                refreshToken: isNonEmptyString(fresh.refreshToken)
+                    ? fresh.refreshToken
+                    : refreshToken,
+                expiresAt: fresh.expiresAt,
+            });
+            return {kind: 'ok', token: fresh.accessToken};
+        }
+
+        // `pending`/`slow_down` are nonsense on a refresh grant (design
+        // decision 4) — treated as retryable, like any other unexpected answer.
+        if (classification.kind === 'error' &&
+            (classification.error === 'invalid_grant' ||
+                classification.error === 'expired_token')) {
+            this._wipe();
+            return {kind: 'auth-expired'};
+        }
+
+        return {kind: 'network-error'};
+    }
+
+    // One best-effort revocation POST; missing tokens and any failure are
+    // ignored (the local wipe never depends on the server's answer).
+    async _revoke(token, hint) {
+        if (!isNonEmptyString(token))
+            return;
+        try {
+            await this._postJson(this._revocationEndpoint,
+                buildRevocationBody(token, hint), {timeoutMs: this._timeoutMs});
+        } catch {
+            // Best-effort hardening only.
+        }
+    }
+
+    _readTokens() {
+        try {
+            return this._getTokens?.() ?? {};
+        } catch {
+            return {};
+        }
+    }
+
+    _persist(tokens) {
+        if (typeof this._setTokens !== 'function')
+            throw new Error('TokenManager: setTokens seam is required');
+        this._setTokens(tokens);
+    }
+
+    _wipe() {
+        if (typeof this._clearTokens !== 'function')
+            throw new Error('TokenManager: clearTokens seam is required');
+        this._clearTokens();
+    }
 }
 
 // --- helpers --------------------------------------------------------------

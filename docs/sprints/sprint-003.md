@@ -667,12 +667,12 @@ grep -nE "console\.|\.log\(|print\(" extension/lib/oauth.js && echo 'FAIL: loggi
 
 **Acceptance criteria:**
 
-- [ ] `gjs -m tests/oauth-manager-test.js` exits 0, `ALL PASS`, covering
+- [x] `gjs -m tests/oauth-manager-test.js` exits 0, `ALL PASS`, covering
       every bullet above (fixture request counts asserted).
-- [ ] Single-flight proven by fixture request count (2 callers → 1 POST).
-- [ ] `clearTokens()` is called on `invalid_grant` and after every
+- [x] Single-flight proven by fixture request count (2 callers → 1 POST).
+- [x] `clearTokens()` is called on `invalid_grant` and after every
       `revokeAndWipe()` (asserted), and NOT on network errors.
-- [ ] `client.js` + `oauth.js` still contain zero logging statements (grep).
+- [x] `client.js` + `oauth.js` still contain zero logging statements (grep).
 
 **Verification (runnable):**
 
@@ -1357,4 +1357,118 @@ S7/S8 budget.
   `dummy-refresh-token-m3`, `dummy-refresh-token-m3-rotated`); no real key,
   token or body content is read or printed.
 - No changes to `client.js` in this task — `postJson` is S3.
+
+### S3 — `TokenManager` + `postJson` + loopback fixture suite (2026-12-10)
+
+**Status: done.** `extension/lib/oauth.js` gains `TokenManager` (still zero
+`gi://`, zero I/O of its own, zero timers, zero output); `extension/lib/client.js`
+gains `postJson`; `tests/oauth-manager-test.js` is new (87 assertions, `gjs -m`,
+loopback `Soup.Server` AS fixture). Nothing else changed — `extension.js` is
+untouched (S6 wires the manager), no schema/packaging edits were needed.
+
+**Module surface added:**
+
+- `UsageClient.postJson(url, bodyObj, {timeoutMs, cancellable})` →
+  `{status, bodyText}`. The old private `_get` became a shared `_request(method,
+  url, {headers, bodyText, contentType, timeoutMs, cancellable})`; `fetchUsage`
+  and `fetchJson` use it with `GET`, `postJson` sends `JSON.stringify(bodyObj)`
+  as `Content-Type: application/json` via `set_request_body_from_bytes`
+  (libsoup ≥ 3.0). Same explicit descriptive `User-Agent`
+  (`opencode-limits/0.1 (gnome-shell-extension)`), same per-request
+  cancellable/timeout linking, same `destroy()` semantics (a destroyed client
+  rejects `postJson`). No `postForm` ever existed in the tree — nothing to
+  remove.
+- `TokenManager` (exported from `lib/oauth.js`), constructor
+  `{getTokens, setTokens, clearTokens, postJson, nowSec, deviceTokenEndpoint,
+  revocationEndpoint, clientId = OAUTH_CLIENT_ID, timeoutMs = 15000}`. Seam
+  field names match S6's planned test injection points
+  (`_deviceTokenEndpoint`, `_revocationEndpoint`).
+  - `getValidAccessToken()` → `{kind:'ok', token}` | `{kind:'auth-expired'}` |
+    `{kind:'network-error'}` | `{kind:'none'}`. Refresh decision is S2's
+    `needsRefresh` (60 s skew, `expiresAt 0` = no expiry info). **Single-flight:**
+    `_refreshPromise` is assigned before the first `await`, so a second caller
+    that arrives while the refresh is in flight awaits the same promise instead
+    of spending the (possibly rotating) refresh token twice.
+  - Persist: `{accessToken, refreshToken, expiresAt}` via `setTokens`; a
+    returned `refresh_token` wins, otherwise the stored one is kept (rotation-
+    aware). `expiresAt` is classified against the **post-response** clock so a
+    slow exchange does not shorten the token; absent/0 `expires_in` → `now+600`
+    (S2 rule, unchanged).
+  - Failure mapping: refresh `invalid_grant`/`expired_token` → `clearTokens()` +
+    `auth-expired`; transport throw/timeout, any non-2xx, malformed body, plain
+    errors, and `pending`/`slow_down` on a refresh → `network-error` with the
+    tokens **kept** (design decision 4).
+  - `revokeAndWipe()`: refresh-hint POST then access-hint POST (bodies from
+    `buildRevocationBody`, `clientId` applied to the refresh grant body by
+    override so the module constant stays authoritative), each individually
+    wrapped so any status/failure/timeout is tolerated; the wipe
+    (`clearTokens()`) runs **unconditionally** afterwards. Rejections are
+    impossible except from a broken storage seam (documented in the class).
+  - `DEFAULT_TOKEN_TIMEOUT_MS = 15000` (new module constant) is passed to every
+    POST: a token exchange is a small JSON round trip on the resolver's path,
+    so it should not wait out the session-wide 30 s timeout.
+
+**Why an extra `timeoutMs` seam:** it is the only deviation from the plan's
+constructor list, added so the "revocation times out" case is provable in the
+suite (~240 ms with `timeoutMs: 120`) instead of 2×30 s. Production default is
+15 s; S6's factory takes the default.
+
+**Tests** (`tests/oauth-manager-test.js`, 87 × `PASS`, `ALL PASS`): happy
+refresh (one POST; body exactly `grant_type`/`refresh_token`/`client_id`;
+`Content-Type: application/json`; descriptive UA; **no `Authorization` header**;
+rotation persisted plus `expiresAt = now+3600`; one `setTokens` write);
+no-rotation (old refresh token kept, `expiresAt = now+1800`);
+`invalid_grant`/`expired_token` → `auth-expired` + exactly one `clearTokens`,
+no write, no token/description echo in the result; 500 / malformed body /
+`authorization_pending` / `slow_down` / connection refusal
+(`http://127.0.0.1:1`) → `network-error`, zero wipes, tokens untouched;
+single-flight via a paused fixture response (2 callers → 1 fixture request,
+both get `ok`, one write); not-expired and `expiresAt 0` sessions → zero
+requests; empty session → `none`; access-token-missing-but-refresh-present →
+refresh; sign-out → exactly 2 ordered POSTs (refresh-hint then access-hint,
+bodies asserted), one wipe, tokens empty; sign-out with 500, with the endpoint
+down, and with a hanging endpoint (per-request timeout) → no throw, one wipe
+each; destroyed-client `postJson` rejects and sends nothing; module purity
+self-check (no `console`/`.log(`/`print(` in `client.js` + `oauth.js`).
+
+**Verification (repo root, 2026-12-10):**
+
+```text
+$ gjs -m tests/oauth-manager-test.js        → exit 0, 87 × PASS, ALL PASS
+$ gjs -m tests/oauth-test.js                → ALL PASS (67)
+$ gjs -m tests/usage-test.js                → ALL PASS
+$ gjs -m tests/keys-test.js                 → ALL PASS
+$ node --check extension/lib/client.js      → exit 0
+$ node --check extension/lib/oauth.js       → exit 0
+$ grep -nE "console\.|\.log\(|print\(" extension/lib/{client,oauth}.js
+                                            → no match (NO-LOG-OK)
+$ grep -nE "gi://" extension/lib/oauth.js   → no match (PURE-OK)
+$ ./scripts/pack.sh                         → "OK: zip audit passed"; zip has
+                                              lib/{client,keys,usage,oauth}.js,
+                                              nothing from tests/
+```
+
+`tests/client-live-test.js` was **not** run (live `opencode.ai` traffic; no S3
+budget line; it imports `client.js`, whose `fetchUsage`/`fetchJson` signatures
+are unchanged, and the suite's syntax was checked out-of-tree in S2). Zero
+`opencode.ai` requests were made in this task — fixture servers are loopback.
+
+**Notes / surprises for planning (none blocking):**
+
+- The token POSTs carry **no** `Authorization` header (the grant body is the
+  credential); asserted in the suite so nobody "helpfully" adds the Bearer token
+  to a token exchange later.
+- `setTokens` receives the full triple; the "access token written last" commit
+  ordering stays S6's job (the manager cannot see key ordering).
+- `TokenManager` never logs and its error results are short kinds only — the
+  S3 leak scan over the suite output is 0 dummy-literal hits (the suite prints
+  case names only).
+- `device_code` plays no role in S3 (device grant is S4); the manager only ever
+  sends refresh and revocation bodies.
+- Fixture pattern reused from S3-of-002: paused `ServerMessage` + explicit
+  `unpause` after `set_response` — verified again in this environment
+  (libsoup 3 / GJS 1.90.2). Held messages whose client request timed out are
+  dropped without answering (the connection is already gone); the suite exits
+  cleanly.
+
 

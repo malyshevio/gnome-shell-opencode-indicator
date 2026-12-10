@@ -52,7 +52,7 @@ export class UsageClient {
 
         let res;
         try {
-            res = await this._get(`${this._baseUrl}${USAGE_PATH}`, {
+            res = await this._request('GET', `${this._baseUrl}${USAGE_PATH}`, {
                 headers: {Authorization: `Bearer ${key}`},
                 cancellable,
             });
@@ -76,7 +76,27 @@ export class UsageClient {
     async fetchJson(url, {headers, timeoutMs, cancellable} = {}) {
         if (this._destroyed)
             throw new Error('UsageClient: client is destroyed');
-        return this._get(url, {headers, timeoutMs, cancellable});
+        return this._request('GET', url, {headers, timeoutMs, cancellable});
+    }
+
+    /**
+     * Small generic JSON POST returning {status, bodyText} verbatim — the
+     * OAuth token/revocation traffic of lib/oauth.js. The body is
+     * JSON.stringify(bodyObj) with `Content-Type: application/json` and the
+     * same explicit User-Agent as every other request (CF 1010 rule). Nothing
+     * about the request or the body is ever logged: bodies carry refresh
+     * tokens. Throws on transport failure / timeout / invalid URL; the
+     * per-request timeoutMs and `destroy()` semantics match fetchJson.
+     */
+    async postJson(url, bodyObj, {timeoutMs, cancellable} = {}) {
+        if (this._destroyed)
+            throw new Error('UsageClient: client is destroyed');
+        return this._request('POST', url, {
+            bodyText: JSON.stringify(bodyObj),
+            contentType: 'application/json',
+            timeoutMs,
+            cancellable,
+        });
     }
 
     /**
@@ -92,8 +112,12 @@ export class UsageClient {
 
     // --- internals ----------------------------------------------------------
 
-    async _get(url, {headers = null, timeoutMs = null, cancellable = null} = {}) {
-        const msg = Soup.Message.new('GET', url);
+    // One request through the shared session: caller headers + the explicit
+    // User-Agent, an optional JSON/other body, and per-request cancellation
+    // (caller, client lifetime, timeout) that never disturbs other requests.
+    async _request(method, url, {headers = null, bodyText = null, contentType = null,
+        timeoutMs = null, cancellable = null} = {}) {
+        const msg = Soup.Message.new(method, url);
         if (msg === null)
             throw new Error('UsageClient: invalid URL');
         if (headers) {
@@ -101,6 +125,10 @@ export class UsageClient {
                 msg.request_headers.append(name, headers[name]);
         }
         msg.request_headers.append('User-Agent', this._userAgent);
+        if (bodyText !== null) {
+            msg.set_request_body_from_bytes(contentType ?? 'application/json',
+                new GLib.Bytes(new TextEncoder().encode(bodyText)));
+        }
 
         // Per-request cancellable: the caller's cancellable, the client-
         // lifetime one (cancelled by destroy()) and the optional timeout each
