@@ -58,8 +58,10 @@ agent. Run one full cycle with the `/sprint` command, or invoke roles manually.
 
 ## Conventions
 
-- Plain JavaScript ESM for GJS. **No build step, no bundler.** The `extension/`
-  directory must be packable at any time with `gnome-extensions pack extension/`.
+- Plain JavaScript ESM for GJS. **No build step, no bundler.** `./scripts/pack.sh`
+  must produce an audited, installable zip at any time (it ships
+  `extension/lib/` via `--extra-source`; plain `gnome-extensions pack extension/`
+  omits `lib/` since M2 and is not sufficient).
 - GNOME Shell ESM imports (`gi://…`, `resource:///org/gnome/shell/…`);
   `extension.js` default-exports a class extending `Extension`; `prefs.js`
   default-exports `ExtensionPreferences`.

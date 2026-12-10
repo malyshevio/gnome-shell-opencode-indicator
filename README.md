@@ -96,8 +96,9 @@ auth source ──► extension ──► GET opencode.ai/inference/go/v1/usage
 
 ## Development
 
-No build step: plain GJS ESM. `gnome-extensions pack extension/` must work at
-any time. The loop that minimizes session restarts (all verified):
+No build step: plain GJS ESM. `./scripts/pack.sh` produces the installable
+zip (it ships `lib/` and audits the contents; plain
+`gnome-extensions pack extension/` omits `lib/` since M2 — don't use it). The loop that minimizes session restarts (all verified):
 
 1. **CSS / prefs / settings changes** — no restart: re-enable the extension
    (`scripts/reload.sh`) or just reopen the prefs window.
