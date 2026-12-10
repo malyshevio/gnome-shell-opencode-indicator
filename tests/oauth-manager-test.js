@@ -12,6 +12,11 @@
 // unconditional wipe even when the server answers 500, is down or times out),
 // fresh token (zero requests) and postJson's own contract (JSON content type,
 // descriptive User-Agent, no Authorization header, destroyed client rejects).
+// Sprint-004 S8 adds the forceRefresh cases: a forced call refreshes a
+// still-valid token exactly once, a session without a refresh token resolves
+// `none` without traffic, a forced dead grant wipes, and the single-flight
+// guard holds under force (a forced call joins an in-flight refresh; two
+// concurrent forced calls share one POST).
 //
 // Every credential here is an obviously fake literal (`dummy-…-m3`); nothing
 // real is read. Prints "PASS <name>" per case, "FAIL <name>: …" per failure,
@@ -407,6 +412,194 @@ for (const [name, tokens] of [
     check(`no-refresh-${name}-zero-requests`, requests.length === 0,
         `requests=${requests.length}`);
     check(`no-refresh-${name}-no-write`, store.writes.length === 0);
+}
+
+// --- forceRefresh (sprint-004 S8): the 401 retry's token escape hatch ------
+//
+// The shell calls getValidAccessToken({forceRefresh: true}) when /usage
+// answered 401 for a token that still looks valid by the clock. The option
+// must bypass the needsRefresh skew check, issue exactly one refresh grant,
+// and still honour the single-flight guard (a forced call during an in-flight
+// refresh joins that promise — never two refreshes in flight).
+// Omitting the option (and an explicit false) stays behaviour-identical.
+
+const FRESH = {
+    accessToken: DUMMY_ACCESS_TOKEN,
+    refreshToken: DUMMY_REFRESH_TOKEN,
+    expiresAt: NOW + 3600,
+};
+
+{
+    // A fresh (non-expired) token: the default path makes no request at all,
+    // the forced path refreshes exactly once and persists the rotation.
+    reset();
+    const store = makeStore(FRESH);
+    responder = respondWith(200, OK_ROTATED_BODY);
+    const manager = makeManager(store);
+
+    const plain = await manager.getValidAccessToken();
+    checkJson('force-baseline-no-refresh-result', plain,
+        {kind: 'ok', token: DUMMY_ACCESS_TOKEN});
+    check('force-baseline-zero-requests', requests.length === 0,
+        `requests=${requests.length}`);
+
+    const explicitFalse = await manager.getValidAccessToken({forceRefresh: false});
+    checkJson('force-false-no-refresh-result', explicitFalse,
+        {kind: 'ok', token: DUMMY_ACCESS_TOKEN});
+    check('force-false-zero-requests', requests.length === 0,
+        `requests=${requests.length}`);
+
+    const forced = await manager.getValidAccessToken({forceRefresh: true});
+    checkJson('force-fresh-token-refreshes', forced,
+        {kind: 'ok', token: ROTATED_ACCESS_TOKEN});
+    check('force-fresh-token-one-request', requests.length === 1,
+        `requests=${requests.length}`);
+    checkJson('force-fresh-token-grant-body',
+        JSON.parse(requests[0]?.body ?? 'null'), {
+            grant_type: 'refresh_token',
+            refresh_token: DUMMY_REFRESH_TOKEN,
+            client_id: 'opencode-cli',
+        });
+    check('force-fresh-token-rotation-persisted',
+        store.tokens.accessToken === ROTATED_ACCESS_TOKEN &&
+        store.tokens.refreshToken === ROTATED_REFRESH_TOKEN &&
+        store.tokens.expiresAt === NOW + 3600,
+        JSON.stringify({
+            access: store.tokens.accessToken,
+            refresh: store.tokens.refreshToken,
+            expiresAt: store.tokens.expiresAt,
+        }));
+    check('force-fresh-token-one-write', store.writes.length === 1,
+        `writes=${store.writes.length}`);
+    check('force-fresh-token-no-wipe', store.wipes === 0);
+}
+
+{
+    // A session without a refresh token cannot be forced: `none`, no request,
+    // nothing written or wiped (the caller renders its own row).
+    reset();
+    const store = makeStore({
+        accessToken: DUMMY_ACCESS_TOKEN,
+        refreshToken: '',
+        expiresAt: NOW + 3600,
+    });
+    responder = respondWith(200, OK_ROTATED_BODY);
+    const manager = makeManager(store);
+
+    const result = await manager.getValidAccessToken({forceRefresh: true});
+
+    checkJson('force-no-refresh-token-none', result, {kind: 'none'});
+    check('force-no-refresh-token-zero-requests', requests.length === 0,
+        `requests=${requests.length}`);
+    check('force-no-refresh-token-no-write', store.writes.length === 0);
+    check('force-no-refresh-token-no-wipe', store.wipes === 0);
+}
+
+{
+    // A forced refresh that hits the dead-grant answer wipes exactly like the
+    // default path: the shell then renders the sign-in-expired row and does
+    // not retry the usage fetch.
+    reset();
+    const store = makeStore(FRESH);
+    responder = respondWith(400, INVALID_GRANT_BODY);
+    const manager = makeManager(store);
+
+    const result = await manager.getValidAccessToken({forceRefresh: true});
+
+    checkJson('force-invalid-grant-auth-expired', result, {kind: 'auth-expired'});
+    check('force-invalid-grant-one-request', requests.length === 1,
+        `requests=${requests.length}`);
+    check('force-invalid-grant-wipes', store.wipes === 1, `wipes=${store.wipes}`);
+    check('force-invalid-grant-tokens-empty',
+        store.tokens.accessToken === '' && store.tokens.refreshToken === '',
+        JSON.stringify(store.tokens));
+    check('force-invalid-grant-no-write', store.writes.length === 0);
+    check('force-invalid-grant-no-token-echo',
+        !JSON.stringify(result).includes(DUMMY_REFRESH_TOKEN) &&
+        !JSON.stringify(result).includes(DUMMY_ACCESS_TOKEN) &&
+        !JSON.stringify(result).includes('error_description'));
+}
+
+{
+    // Single-flight under force, case 1: a normal refresh is already in flight
+    // (expired session, held token POST) when the forced call arrives — the
+    // forced call joins it, so there is exactly one POST and one write.
+    reset();
+    const store = makeStore(EXPIRED);
+    responder = holdAnswer(200, OK_ROTATED_BODY);
+    const manager = makeManager(store);
+
+    const normal = manager.getValidAccessToken();
+    const forced = manager.getValidAccessToken({forceRefresh: true});
+
+    await delay(150);
+    check('force-single-flight-normal-one-request', requests.length === 1,
+        `requests=${requests.length}`);
+    check('force-single-flight-normal-held', paused.length === 1);
+
+    releaseNextPaused();
+    const [r1, r2] = await Promise.all([normal, forced]);
+
+    checkJson('force-single-flight-normal-both-ok', {r1, r2}, {
+        r1: {kind: 'ok', token: ROTATED_ACCESS_TOKEN},
+        r2: {kind: 'ok', token: ROTATED_ACCESS_TOKEN},
+    });
+    check('force-single-flight-normal-still-one-request',
+        requests.length === 1, `requests=${requests.length}`);
+    check('force-single-flight-normal-one-write', store.writes.length === 1,
+        `writes=${store.writes.length}`);
+    check('force-single-flight-normal-no-wipe', store.wipes === 0);
+}
+
+{
+    // Single-flight under force, case 2: two concurrent forced calls share one
+    // POST — on a session the clock considers fresh, so neither call takes the
+    // needsRefresh path.
+    reset();
+    const store = makeStore(FRESH);
+    responder = holdAnswer(200, OK_ROTATED_BODY);
+    const manager = makeManager(store);
+
+    const first = manager.getValidAccessToken({forceRefresh: true});
+    const second = manager.getValidAccessToken({forceRefresh: true});
+
+    await delay(150);
+    check('force-single-flight-forced-one-request', requests.length === 1,
+        `requests=${requests.length}`);
+    check('force-single-flight-forced-held', paused.length === 1);
+
+    releaseNextPaused();
+    const [r1, r2] = await Promise.all([first, second]);
+
+    checkJson('force-single-flight-forced-both-ok', {r1, r2}, {
+        r1: {kind: 'ok', token: ROTATED_ACCESS_TOKEN},
+        r2: {kind: 'ok', token: ROTATED_ACCESS_TOKEN},
+    });
+    check('force-single-flight-forced-still-one-request',
+        requests.length === 1, `requests=${requests.length}`);
+    check('force-single-flight-forced-one-write', store.writes.length === 1,
+        `writes=${store.writes.length}`);
+}
+
+{
+    // The flag is per call and leaves no state behind: a second forced call
+    // after the first completed refreshes again (one POST each), so a stuck
+    // promise can never suppress or multiply refreshes.
+    reset();
+    const store = makeStore(FRESH);
+    responder = respondWith(200, OK_NO_ROTATION_BODY);
+    const manager = makeManager(store);
+
+    const first = await manager.getValidAccessToken({forceRefresh: true});
+    const second = await manager.getValidAccessToken({forceRefresh: true});
+
+    check('force-sequential-both-ok',
+        first.kind === 'ok' && second.kind === 'ok',
+        JSON.stringify([first.kind, second.kind]));
+    check('force-sequential-two-requests', requests.length === 2,
+        `requests=${requests.length}`);
+    check('force-sequential-two-writes', store.writes.length === 2,
+        `writes=${store.writes.length}`);
 }
 
 // --- no session at all -----------------------------------------------------

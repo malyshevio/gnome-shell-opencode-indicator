@@ -624,12 +624,12 @@ grep -n 'makeGsettingsTokenStore' extension/extension.js
 
 **Acceptance criteria:**
 
-- [ ] `gjs -m tests/oauth-manager-test.js` green with the forceRefresh cases
+- [x] `gjs -m tests/oauth-manager-test.js` green with the forceRefresh cases
       (including single-flight under force).
-- [ ] Harness/seam: 401-once→200 ends `ok` with exactly 2 usage GETs + 1
+- [x] Harness/seam: 401-once→200 ends `ok` with exactly 2 usage GETs + 1
       token POST; 401-twice ends on the exact `Sign-in expired or invalid` /
       `Sign in again in Preferences` strings with no third GET.
-- [ ] With `source 'settings'`, a 401 renders the expired row with
+- [x] With `source 'settings'`, a 401 renders the expired row with
       **0** token POSTs and 1 usage GET (no force refresh for keys).
 
 **Verification (runnable):**
@@ -1857,3 +1857,171 @@ destructure), which cannot trigger here because both call sites pass an object.
 owns it): the "dconf trace" option in the S7 acceptance text / A9 narrative is
 not a valid write-order instrument (dconf reorders notification batches);
 either point future wording at the GSettings-API shim or drop the option.
+
+### S8 — 401→refresh→retry once (oauth source only) (2026-12-10)
+
+**Status: done.** Three files touched, nothing else: `extension/lib/oauth.js`
+(the `{forceRefresh}` option on `getValidAccessToken`), `extension/extension.js`
+(the one-retry branch in `_refresh()`, plus the `SOURCES` named import) and
+`tests/oauth-manager-test.js` (34 new assertions). `tests/keys-test.js`,
+`lib/client.js`, the schema, prefs and CSS were **not** touched (the seam did
+not move — `resolveKey` is unchanged; the retry lives in `extension.js` per the
+plan). Zero live `opencode.ai` traffic: every request in the harness went to
+the loopback fixture (TREQ=11 / UREQ=21 / RREQ=0, `grep -c 'opencode\.ai'
+shell.log` = 0).
+
+**What landed**
+
+1. `TokenManager.getValidAccessToken({forceRefresh = false} = {})`:
+   `forceRefresh` truthy skips the `needsRefresh` skew check and issues one
+   refresh grant; omitted/false is byte-identical to the pre-S8 method
+   (verified: `force-baseline-*` / `force-false-*` make zero requests on a
+   still-valid token). The in-flight guard is checked **first**, so a forced
+   call during any in-flight refresh returns that promise unchanged — two
+   refreshes can never be in flight. A forced call on a session without a
+   refresh token resolves `{kind:'none'}` without traffic (nothing to refresh;
+   the caller decides what to render).
+2. `extension.js` `_refresh()`: after the first `fetchUsage`, when the result is
+   `auth-expired` **and** `source === SOURCES.OAUTH` (the `SOURCES` object is
+   now imported from `lib/keys.js`) **and** a manager exists:
+   `getValidAccessToken({forceRefresh: true})` once, then one re-fetch with the
+   refreshed token. If the refresh fails, the existing rows render by kind
+   (`network-error` ⇒ `Network error`, anything else ⇒ the signed-in
+   `auth-expired` row) and the usage fetch is **not** retried; if the re-fetch
+   401s, the existing `Sign-in expired or invalid` / `Sign in again in
+   Preferences` pair renders. No new strings; `settings`/`auth-json`/
+   `service`/`account-json` sources still render their 401 immediately (a key
+   cannot be refreshed). The branch is straight-line code with **one** retry
+   call site and no loop construct, so the retry count is bounded by
+   construction.
+3. `tests/oauth-manager-test.js`: the header documents the S8 coverage and 34
+   new assertions run against the real `UsageClient` + loopback AS:
+   `force-{baseline,false}-*` (zero traffic on a valid token),
+   `force-fresh-token-*` (exactly 1 refresh POST, refresh-grant body, rotation
+   persisted, one write, no wipe), `force-no-refresh-token-none` (0 requests,
+   nothing written/wiped), `force-invalid-grant-*` (wipe + `auth-expired`, one
+   POST, no token echo), `force-single-flight-normal-*` (forced call joins an
+   in-flight normal refresh: 1 POST / 1 write / both `ok`) and
+   `force-single-flight-forced-*` (two concurrent forced calls share 1 POST),
+   plus `force-sequential-*` (two sequential forced calls = 2 POSTs: the flag
+   leaves no state behind).
+
+**Verification (headless fresh-process harness `/tmp/opencode/m4-s8/`, final
+run `run2.log` → inner `s8-output.log`, **177 PASS / 0 FAIL**,
+`HARNESS-FAILS=0`; A9 wrapper — isolated `DCONF_PROFILE=user-db:m4s8` set
+outside `dbus-run-session`, real `enabled-extensions` + the seven extension
+keys snapshotted and restored):**
+
+1. Static: `node --check` OK (`extension.js`, `lib/oauth.js`, the test file);
+   `glib-compile-schemas --strict` OK; comment-aware async-disable grep empty
+   (`SYNC-DISABLE-OK`); signal inventory **7 connects / 7 disconnects**
+   (unchanged from S4–S7); logging inventory still only the two uuid lifecycle
+   lines; wiring proof `FORCED-REFRESH-WIRED-OK` (`forceRefresh: true` at the
+   call site), `RETRY-SITES-OK` (`client.fetchUsage(` appears exactly twice in
+   the whole file) and `NO-LOOP-OK` (the retry block contains no `for (` /
+   `while (`) — the "retried flag" of the plan note is therefore implemented
+   as an equivalent, stronger structural bound (see note 1).
+2. **S1 — 401 once, oauth source:** fixture `/usage` answers 401 then 200, the
+   token endpoint answers a rotated token. One resolution (triggered through
+   the product `_refresh()`) → **UREQ delta 2 (exactly one of them 401) /
+   TREQ delta 1**, `fetchCount +1`, state `ok`/`oauth`, bars
+   `10% used/20% used/30% used` at `1em/2em/3em`, rotated access + refresh
+   token persisted. 2 s settle: still exactly 2 GETs / 1 POST (no re-entry
+   through `changed::oauth-access-token`).
+3. **S2 — 401 twice, oauth source:** T1 `401-twice` → retry also 401 →
+   state `auth-expired`/`oauth` with the exact `Sign-in expired or invalid` /
+   `Sign in again in Preferences` pair (hint visible), **UREQ delta 2 / TREQ
+   delta 1**, `fetchCount +1`, session kept (the rotation succeeded, so no
+   wipe), and after the 2 s settle **no third GET**, no extra POST, the row
+   still `auth-expired` (risk 5: the forced rotation's
+   `changed::oauth-access-token` is filtered, no `auth-expired → none` flip).
+4. **S3 — 401 for a settings key:** `api-key` set, no session →
+   `auth-expired`/`settings`, primary `Key expired or invalid`, hint
+   `Create a new key in the OpenCode Console`, **UREQ delta 1 / TREQ delta 0**
+   after a 2 s settle (no refresh, no retry for pasted keys).
+5. **S4 — forced refresh fails (`invalid_grant`):** fresh-looking session,
+   `/usage` 401 → forced refresh → 400 `invalid_grant` → wipe + the exact
+   signed-in expired pair; **UREQ delta 1 (no usage retry) / TREQ delta 1**;
+   the three keys wiped (`''`/`''`/`int64 0`); still `auth-expired` 2 s later
+   (the manager's own wipe does not flip the row).
+6. **S5 — single-flight end-to-end:** an expired session with the token POST
+   held (fixture `delay`, 2.5 s). Mid-flight a forced and a normal
+   `getValidAccessToken()` are issued from Eval: **TREQ stays 1**, both
+   resolve `ok` with the **same** token (one shared rotated value), total
+   **TREQ delta 1 / UREQ delta 1**, final state `ok`/`oauth`.
+7. **S6 — forced refresh network-error (extra, not in the acceptance list):**
+   the token endpoint seam pointed at `127.0.0.1:1` and `/usage` scripted 401
+   → the existing `Network error` / `Showing last data` row, **UREQ delta 1
+   (no retry) / TREQ delta 0** (nothing reached the fixture), state
+   `network-error`/`oauth` with the cached bars kept.
+8. **Teardown ×5** with the retry path exercised inside each lifetime
+   (fresh session → 401 → forced refresh → retry → `ok`): every post-disable
+   snapshot has `indicatorPresent=false`, `timerId` and all seven handler ids
+   `null`, `tooltipTimeoutId` null, tooltip destroyed,
+   `client/cancellable/settings/indicator/tokenManager/tokenStore=null`,
+   `oauthSnapshotLen=0`, actor sweep `[]`; `find_source_by_id(timer)` →
+   `GONE`; `GetExtensionErrors` → `(@as [],)` each iteration;
+   `TORTURE-FAIL-DELTA=0`, **`JS ERROR` count 0** (only the enable/disable
+   lifecycle lines in `shell.log`).
+9. Regression: `usage` (75), `keys` (66), `oauth` (67),
+   `oauth-manager` (121), `signin` (97), `prefs-account` (105) → `ALL PASS`
+   (6/6); `./scripts/pack.sh` → `OK: zip audit passed` (all five `lib/*.js`
+   shipped, nothing from `tests/`); redaction-safe scan
+   `LEAKCOUNT patterns=4 hits=0`; dummy literals 0 in `shell.log`, 0 in
+   `fixture.log`, 0 in the journal since run start; real
+   `enabled-extensions` **UNCHANGED**; real extension keys untouched
+   (`''`/`''`/`int64 0`, `api-key ''`, `key-auto-detect true`,
+   `polling-interval 300`, `show-consumption true`).
+
+**Notes for the following tasks / planner**
+
+1. **"Per-fetch `retried` flag" implemented as a structural bound.** The plan
+   note asks for a flag; the shipped code has no loop, one `if` and one retry
+   call site, so there is nothing to reset and the bound is visible in the
+   source (harness proof: `NO-LOOP-OK` + `RETRY-SITES-OK`). Functionally
+   identical (the retry's own 401 is rendered directly); if the planner wants
+   the literal flag wording, the acceptance criteria are still met — flag
+   only.
+2. **`_fetchCount` keeps its "one per resolution" meaning** (S7 phase D
+   vocabulary): a resolution that made 2 usage GETs still counts +1. The
+   forced-refresh-failure branch also increments it (and sets `_lastFetchAt`),
+   so a failing session cannot defeat the popup-open throttle and repeatedly
+   spend a refresh token.
+3. **`{kind:'none'}` from a forced refresh** (access token stored, no refresh
+   token — only reachable through a hand-edited store) renders the
+   `auth-expired` row and does not retry: the server already rejected the
+   token and there is nothing to refresh. Covered at the manager level
+   (`force-no-refresh-token-none`), not separately in the harness because the
+   sign-in path cannot produce that state.
+4. **`tests/keys-test.js` not touched** (target list said "if the seam
+   moves"): `resolveKey` and its contracts are unchanged. `extension.js` now
+   imports `SOURCES` from `lib/keys.js` for the source comparison — same
+   module, no new dependency.
+5. **Self-write filter untouched** and proven sufficient for the rotation the
+   forced refresh persists (S1/S2 settle assertions). No filter change, no
+   `auth-expired → none` flip.
+6. **No real-session action taken**: the change lives in `extension.js` /
+   `lib/oauth.js`, so the running session still has the pre-S8 JS (ESM cache) —
+   the sprint's mandatory S11 re-login covers it; the harness's five
+   enable/disable cycles prove the new files load in a fresh shell process.
+7. **For S11's live 401 (the sanctioned live op):** an invalid live key now
+   costs one usage GET + (for an OAuth session) one forced token POST + one
+   retry GET instead of a single GET. The politeness ledger is unchanged for
+   the *pasted-key* check (S11 line 6 uses `api-key='dummy-invalid-key-m4'`,
+   which never refreshes); a live **session** 401 would add one token POST,
+   which is still part of the same single live operation.
+8. **`CHANGELOG.md`** still has no M4 entries (S2–S6 user-visible; S8 is
+   behaviour visible only after a server-side session revocation) —
+   planner/S12 item, not in the coder's write set.
+9. Harness evidence (`/tmp/opencode/m4-s8/`): `run2.log` (outer, 177 PASS),
+   `s8-output.log` (inner), `s8-results.txt`, `s8-wiring.txt`,
+   `s8-inventory.txt`, `s8-logging.txt`, `s8-leakcheck.log`, `pack.log`,
+   `reg-*.out`, `s8-00-initial.json`, `s8-01-pre.json`,
+   `s8-02-401-once.json`, `s8-04-401-twice.json`, `s8-05-settings-401.json`,
+   `s8-06-refresh-fails.json`, `s8-07-singleflight.json`, `s8-sf.json`,
+   `s8-08-forced-net-error.json`, `s8-tort-{1..5}-{en,dis}.json`,
+   `s8-errors-{1..5}.txt`, `fixture.log`, `shell.log`,
+   `real-enabled-{before,after}.txt`. Scripts stay in `/tmp` (never in
+   `scripts/`).
+
+**Blockers:** none.

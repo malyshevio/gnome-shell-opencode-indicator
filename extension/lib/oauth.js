@@ -301,13 +301,23 @@ export class TokenManager {
      * `expired_token` wipes the session (`auth-expired`); any transport,
      * 5xx, malformed or unexpected answer keeps the tokens (`network-error`,
      * retry later).
+     *
+     * `{forceRefresh: true}` (sprint-004 S8) skips the `needsRefresh` skew
+     * heuristic and issues one refresh grant: the shell uses it when the
+     * server rejected a token that still looks valid by the clock (a 401 from
+     * /usage). Omitting the option is behaviour-identical to the pre-S8
+     * method. The single-flight guard above still applies — a forced call
+     * during an in-flight refresh joins that promise, so two refreshes are
+     * never in flight and the rotating refresh token is never spent twice.
+     * A forced call on a session without a refresh token resolves `none`
+     * (there is nothing to refresh; the caller decides what to render).
      */
-    async getValidAccessToken() {
+    async getValidAccessToken({forceRefresh = false} = {}) {
         if (this._refreshPromise !== null)
             return this._refreshPromise;
 
         const tokens = this._readTokens();
-        if (!needsRefresh(tokens, this._nowSec()))
+        if (!forceRefresh && !needsRefresh(tokens, this._nowSec()))
             return isNonEmptyString(tokens.accessToken)
                 ? {kind: 'ok', token: tokens.accessToken}
                 : {kind: 'none'};

@@ -10,7 +10,7 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 import {UsageClient} from './lib/client.js';
-import {resolveKey} from './lib/keys.js';
+import {resolveKey, SOURCES} from './lib/keys.js';
 import {
     DEVICE_TOKEN_URL,
     REVOCATION_URL,
@@ -596,7 +596,8 @@ export default class OpenCodeLimitsExtension extends Extension {
     // Resolve the key, fetch, render. The indicator captured at entry is the
     // liveness token: disable() nulls it, and every await re-checks it before
     // touching actors or fields. The in-flight flag makes concurrent callers
-    // (timer + popup open + settings edit) share one request.
+    // (timer + popup open + settings edit) share one request. An OAuth-sourced
+    // 401 adds one forced token refresh and exactly one usage retry (S8).
     async _refresh() {
         const ind = this._indicator;
         const client = this._client;
@@ -643,9 +644,40 @@ export default class OpenCodeLimitsExtension extends Extension {
                 return;
             }
 
-            const result = await client.fetchUsage(key, cancellable);
+            let result = await client.fetchUsage(key, cancellable);
             if (this._indicator !== ind || result.kind === 'cancelled')
                 return;
+
+            // A 401 means the server rejected a token the clock still calls
+            // valid — for the signed-in session the remedy is one forced
+            // refresh (bypassing the skew check), then exactly ONE retry of
+            // the usage fetch (sprint-004 S8). This block is not a loop and
+            // the retry's own 401 is rendered directly, so the retry count is
+            // bounded at one per _refresh() invocation. A pasted/detected key
+            // cannot be refreshed: those sources keep the immediate row.
+            if (result.kind === 'auth-expired' &&
+                source === SOURCES.OAUTH && tokenManager) {
+                const refreshed =
+                    await tokenManager.getValidAccessToken({forceRefresh: true});
+                if (this._indicator !== ind)
+                    return;
+                if (refreshed.kind !== 'ok') {
+                    // The refresh itself failed: an invalid session wipes and
+                    // renders the sign-in-expired row, an unreachable server
+                    // the network row — the existing strings, no new ones.
+                    this._fetchCount += 1;
+                    this._lastFetchAt = Date.now();
+                    this._renderError(
+                        refreshed.kind === 'network-error'
+                            ? 'network-error'
+                            : 'auth-expired',
+                        source);
+                    return;
+                }
+                result = await client.fetchUsage(refreshed.token, cancellable);
+                if (this._indicator !== ind || result.kind === 'cancelled')
+                    return;
+            }
 
             this._fetchCount += 1;
             this._lastFetchAt = Date.now();
