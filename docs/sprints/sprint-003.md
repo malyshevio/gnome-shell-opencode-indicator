@@ -7,6 +7,7 @@
 | Owner | `sprint-planner` (plan) / `coder` (execution) |
 | Created | 2026-12-10 |
 | Revised | 2026-12-10 — post-S1 re-scope: `authorization_code`/PKCE/loopback is dead (the Console consent page rejects probe-registered clients); the mechanism is the Console **device flow** (`/console/auth/device/*`, fixed public client `opencode-cli`). S2–S8 re-scoped accordingly; S1 kept as history. |
+| Amended | 2026-12-10 — post-S4 feedback (scope gap): the prefs "OpenCode account" UI described in the Context was owned by no task while S7's manual acceptance depends on it; task **S9** added (ordered after S5, before S7). S1–S8 IDs deliberately **not** renumbered so recorded feedback stays valid. |
 | Status | 🚧 planned (revised; S1 ✅ done) |
 | Verification verdict | — (planner fills at cycle end) |
 
@@ -64,7 +65,7 @@ GSettings — with zero token material in logs.
   `_renderError` seams, `stateObj` debug mirrors (`_lastFetchAt` is the
   extension field, not the indicator mirror — S4/S6-of-002 notes).
 
-### Sign-in mechanism — Console device flow (S1-verified 2026-12-10; authoritative for S2–S8)
+### Sign-in mechanism — Console device flow (S1-verified 2026-12-10; authoritative for S2–S9)
 
 **This supersedes the original plan's authorization_code/PKCE/loopback
 contract.** S1 proved the Console consent page structurally rejects
@@ -166,7 +167,7 @@ a possible post-1.0 hardening.
 The device-code request, the browser launch
 (`Gio.AppInfo.launch_default_for_uri`), and the poll loop are UI-session
 work; the shell process must stay minimal (EGO) and never block. Prefs
-writes the tokens to GSettings; the extension reacts via `changed::` signals
+writes the tokens to GSettings (task S9); the extension reacts via `changed::` signals
 (already the M2 pattern). If the user closes the prefs dialog mid-flow, the
 `SignInFlow` is cancelled (poll timers torn down) and the process exits →
 the pending device code simply expires server-side (600 s TTL), no tokens
@@ -250,7 +251,7 @@ zero-IO-at-step-2 testability).
   `_inFlight` guard — this also makes the manager's own post-refresh write
   harmless: the signal arrives while the fetch is in flight and is dropped).
 
-**5. Sign-out** lives in prefs (M3 scope): a button that calls
+**5. Sign-out** lives in prefs (M3 scope, task S9): its `Sign out` button calls
 `revokeAndWipe()` — revocation is **best-effort** (S1: the CLI itself never
 calls `revocation_endpoint`; its live semantics are unverified) and the wipe
 is **unconditional** (see above); the extension reacts to the emptied
@@ -300,6 +301,9 @@ wording for the two secrets). Recompile with `glib-compile-schemas --strict`
 (symlinked checkout: manual compile — research §5/§8).
 
 ### Prefs UI (exact strings)
+
+> **Owner: task S9** (added 2026-12-10 after the S4 scope-gap feedback — S1–S8
+> originally owned none of this UI; S7's manual acceptance depends on it).
 
 New group "OpenCode account" above the "API key" group (portable widgets —
 `Adw.ButtonRow` is libadwaita ≥ 1.6 and GNOME 45 ships 1.4, so use
@@ -418,6 +422,12 @@ Checkbox convention: the coder marks `- [x]` when done and appends any
 blocker to "Coder feedback" at the bottom. Acceptance criteria are binary.
 Each task = one commit (Conventional Commits; suggested scopes:
 `feat(oauth)`, `feat(keys)`, `feat(prefs)`, `feat(indicator)`, `test`).
+
+Execution order (dependencies, post-S4 amendment): S5 first (S9 and S6 need
+the schema keys), then S6 and S9 in either order (independent of each other),
+then S7 (needs both S6 and S9), then S8. Task IDs are **not** in execution
+order at the tail — S9 is the next free number, kept un-renumbered so the
+recorded S1–S4 feedback stays valid; its section sits between S6 and S7.
 
 ---
 
@@ -841,7 +851,9 @@ the symlinked checkout) — no shell restart.
    `OAUTH_CLIENT_ID` — no settings read) with GSettings store seams (read
    the three keys; `setTokens` writes `oauth-expires-at`/
    `oauth-refresh-token` first and `oauth-access-token` **last**;
-   `clearTokens` sets `''`/`''`/`0`).
+   `clearTokens` sets `''`/`''`/`0`). If S9 has landed first, reuse its
+   `makeGsettingsTokenStore` from `lib/oauth.js` instead of an inline store
+   (record which); never block on S9 — an inline store is fine.
 2. `_refresh()`: pass `getOauthCredential: () =>
    this._tokenManager.getValidAccessToken()` into `resolveKey`; map the
    resolver result as today plus: `errorKind` present →
@@ -913,10 +925,204 @@ token literals only in GSettings during these tests; wiped by the wrapper.
 
 ---
 
+### S9 — Prefs "OpenCode account" UI: sign-in host, token persistence, sign-out
+
+> Scope-gap fix (S4 feedback): the Context's prefs account UI was owned by no
+> task in S1–S8 while S7's manual acceptance assumes it exists. Ordered
+> **after S5** (the three `oauth-*` schema keys must exist — hard dependency)
+> and **before S7**; independent of S6 (either order). Task IDs S1–S8 are
+> deliberately not renumbered so the recorded feedback stays valid; this is
+> the next free number.
+
+**Target files:** `extension/prefs.js` (main). `extension/lib/signin.js` +
+`extension/lib/oauth.js` — small pure touch-ups only where wiring/testability
+demands (notes 5–6); `SignInFlow`/`TokenManager` behavior and public surfaces
+stay exactly as S3/S4 shipped. `tests/prefs-account-test.js` (new).
+
+**Implementation notes:**
+
+1. **Group + state row** — exactly the Context "Prefs UI (exact strings)"
+   table: new group titled `OpenCode account`, added to the page **above**
+   the `API key` group; one `Adw.ActionRow` (title `OpenCode account`,
+   subtitle per the table) with a suffix box holding the buttons — portable
+   widgets only (`Adw.ActionRow` + suffix `Gtk.Button`; no `Adw.ButtonRow`,
+   libadwaita ≥ 1.6). No group description — no string is specified for one;
+   do not invent strings.
+2. **Buttons** (labels exact; `…` = U+2026):
+   - `Sign in with OpenCode…` — visible when signed out, **insensitive while
+     the flow runs**. Click → `SignInFlow` (S4): inject `postJson` from a
+     `UsageClient` (`lib/client.js`) and `onWaiting`; everything else is S4's
+     production defaults.
+   - `Sign out` — visible when signed in. Click → `TokenManager.revokeAndWipe()`
+     (S3) with the same `postJson` and the GSettings store of note 5. **No
+     confirmation dialog** — the plan specifies none (decision 5 is a direct
+     revoke-then-wipe; see S9 risk 3).
+   Only one button is visible at a time (each plan-listed label appears
+   exactly in its specified state).
+3. **State row mapping** — the exact six rows (binary; ellipsis and `%s`
+   substitutions exact):
+
+   | Phase | Subtitle | Hint | Buttons |
+   |---|---|---|---|
+   | signed out (idle) | `Not signed in` | (empty) | `Sign in with OpenCode…` visible + sensitive |
+   | flow running, browser opened | `Waiting for browser…` | `Approval code: %s` (`%s` = `user_code`) | sign-in visible, **insensitive** |
+   | flow running, launch failed | `Waiting for approval…` | `%s (code %s)` (resolved `verification_uri_complete`, `user_code`) | sign-in visible, **insensitive** |
+   | signed in | `Signed in` | (empty) | `Sign out` visible |
+   | flow failed | `Sign-in failed` | (empty) | back to signed-out buttons |
+   | flow timed out | `Sign-in timed out` | (empty) | back to signed-out buttons |
+
+   The error subtitles persist until the next button click. A `cancelled`
+   result (window closing) updates nothing — the window is going away.
+   Waiting payloads come from `onWaiting({verificationUriComplete, userCode,
+   launchFailed})` (S4; the URI is already resolved). `user_code` and
+   `verification_uri_complete` are display material (secrets rule);
+   token values and `device_code` appear nowhere. `org_id` is ignored in M3 —
+   **no account label** (Context: identity display is out of M3 scope, no
+   `oauth-account` key); the signed-in row is exactly `Signed in`.
+4. **Persistence on `run()` → `{kind:'ok', tokens}`** — write the S5 keys via
+   the store seam with the **commit-last order** (design decision 1):
+   `oauth-expires-at` (`x`, epoch **seconds**) and `oauth-refresh-token`
+   first, `oauth-access-token` **last**. `error`/`timeout`/`cancelled` write
+   nothing. **Hard dependency: S5 checked first** — the schema keys must
+   exist and compile. After the write the row flips to `Signed in`.
+5. **GSettings store seam** — `makeGsettingsTokenStore(settings)` in
+   `extension/lib/oauth.js` beside `TokenManager` (pure JS, zero `gi://`;
+   duck-typed `get_string`/`set_string`/`get_int64`/`set_int64` so a mock is
+   trivial): `getTokens()` → `{accessToken, refreshToken, expiresAt}`,
+   `setTokens(partial)` with the commit-last order, `clearTokens()` =
+   `''`/`''`/`0`. S6 needs the identical seam for the shell-side manager —
+   if S9 lands first S6 reuses it; if S6 already shipped an inline store,
+   leave it (no retroactive refactor without a flag).
+6. **Pure UI model for testability** — plain `gjs -m` **cannot** import
+   `prefs.js` (verified 2026-12-10: its `ExtensionPreferences` base
+   `resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js` resolves
+   only inside the prefs process → `IMPORT-FAIL`). So the note-3 mapping
+   lives as a small pure export in `extension/lib/signin.js` beside the flow
+   (e.g. `accountUiModel(state)` → `{subtitle, hint, signInVisible,
+   signInSensitive, signOutVisible}`). Touch-up boundary: notes 5–6 are the
+   ONLY permitted `lib/` changes; if anything more seems needed — stop and
+   flag to planner instead of expanding.
+7. **Prefs wiring** (`prefs.js`, keep it thin GTK glue): build the flow on
+   click; `run()`'s result drives the row per note 3. Also connect
+   `changed::oauth-refresh-token` → re-derive the row (so a shell-side wipe
+   on `invalid_grant` (S6) or an external sign-out flips it back to
+   `Not signed in`); disconnect it on close (signal inventory pairing).
+8. **Cancel/teardown on window close** — on the window's `close-request`:
+   `flow.cancel()` if a flow is running (S4 tears down timers/cancellable —
+   the pending device code expires server-side, risk 6) and
+   `client.destroy()`; disconnect the `changed::` handler. No `await` in the
+   handler; the process may exit right after.
+9. **Security** — zero `console`/`.log(`/`print(` in `prefs.js` and the
+   touched `lib/` files (M2 grep standard extends here); never display or
+   log token values or `device_code`; display-safe only: `user_code`,
+   `verification_uri_complete`, the strings above, HTTP/OAuth error codes.
+   Dummy literals only in tests/harness (`dummy-access-token-m3`,
+   `dummy-refresh-token-m3`) — never real tokens (they live in the real
+   dconf; the harness must not copy them into evidence).
+
+**Acceptance criteria:**
+
+- [ ] `gjs -m tests/prefs-account-test.js` exits 0 with `ALL PASS`, asserting
+      by exact string equality all six rows of note 3 (including `…` and the
+      `%s` substitutions), the button flags per phase (sign-in insensitive
+      while running, model-level), the commit-last persistence order via a
+      mock store (`oauth-expires-at`, `oauth-refresh-token`,
+      `oauth-access-token`), zero writes on `error`/`timeout`/`cancelled`,
+      and sign-out = exactly 2 ordered revocation POSTs (loopback fixture,
+      refresh-hint then access-hint) then an unconditional wipe `''`/`''`/`0`
+      even when the fixture answers 500.
+- [ ] Existing suites pass unmodified-green (`signin`, `oauth`,
+      `oauth-manager`, `keys`, `usage` → `ALL PASS`) — the `lib/` touch-ups
+      are purely additive.
+- [ ] Headless prefs run (throwaway session, mandatory dconf snapshot/restore
+      wrapper): `s9-prefs-signed-out.png` shows group `OpenCode account`
+      above `API key`, subtitle `Not signed in`, and the `Sign in with
+      OpenCode…` button; after writing dummy tokens (refresh token +
+      `oauth-expires-at`, access token **last**) a reopened prefs shows
+      `Signed in` + `Sign out` in `s9-prefs-signed-in.png`; `prefs-exit=0`
+      in both runs.
+- [ ] Source self-check inside `tests/prefs-account-test.js` over the
+      `prefs.js` source: `close-request` handler connected and calling
+      `cancel()`/`destroy()`; `changed::oauth-refresh-token` connected and
+      disconnected; every note-3 string literal present; zero logging
+      statements.
+- [ ] Zero token material in logs/evidence: the redaction-safe count over the
+      throwaway-session journal + harness logs is 0; the dummy-literal grep
+      over the journal is 0 (literals appear only in test stdout); no real
+      token value is read into any evidence file.
+- [ ] `./scripts/pack.sh` green — audit passes with the touched `lib/*.js` in
+      the zip and nothing from `tests/`.
+- [ ] Zero `opencode.ai` traffic in this task (loopback fixtures only) — no
+      live-budget line (budget table unchanged).
+
+**Verification (runnable):**
+
+```bash
+cd /home/god/github.com/malyshevio/gnome-shell-opencode-indicator
+gjs -m tests/prefs-account-test.js && echo PREFS-ACCOUNT-TEST-OK
+gjs -m tests/signin-test.js && gjs -m tests/oauth-test.js && gjs -m tests/oauth-manager-test.js \
+  && gjs -m tests/keys-test.js && gjs -m tests/usage-test.js   # all ALL PASS
+grep -nE "console\.|\.log\(|print\(" extension/prefs.js extension/lib/signin.js extension/lib/oauth.js \
+  && echo 'FAIL: logging' || echo NO-LOG-OK
+./scripts/pack.sh | tail -3
+```
+
+Headless prefs (harness in `/tmp/opencode/m3-s9/`; **dconf snapshot/restore
+wrapper mandatory** — S8-of-002 hazard; pattern = sprint-002 S5-verification
+item (7) prefs screenshot + S6 harness hygiene):
+
+```bash
+# inside the throwaway session:
+gnome-extensions prefs opencode-limits@malyshevio.github.io & sleep 3
+gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell \
+  --method org.gnome.Shell.Screenshot false false /tmp/opencode/m3-s9/s9-prefs-signed-out.png
+# close prefs; dummy tokens (access token LAST), reopen prefs:
+gsettings --schemadir … set … oauth-refresh-token 'dummy-refresh-token-m3'
+gsettings --schemadir … set … oauth-expires-at 1
+gsettings --schemadir … set … oauth-access-token 'dummy-access-token-m3'
+# → screenshot s9-prefs-signed-in.png; close → prefs-exit=0
+# wrapper wipes the three keys + restores /org/gnome/shell/enabled-extensions at exit
+```
+
+**Dev loop:** `gjs -m tests/prefs-account-test.js` for the model/store/flow
+wiring (loopback fixtures, fastest — no shell); `prefs.js` UI iterations =
+reopen the prefs window (fresh service process per open — hot, no restart),
+or the headless `gnome-extensions prefs` run above for screenshots; no shell
+restart at any point.
+
+**Risks / open questions (S9-specific):**
+
+1. **Dynamic flow UI is not clickable headlessly** — there is no Eval into
+   the prefs process (S6's Eval seams are shell-only) and an
+   endpoint-override hook in `prefs.js` is rejected for the same drift/EGO
+   reasons as `oauth-client-id` (design decision 1). The waiting rows,
+   mid-flow button sensitivity and close-mid-flow are therefore proven at
+   the model + S4-flow layer (fixtures) and by source self-check; the real
+   browser rows stay S7's acceptance (risks 6/7/10 unchanged).
+2. **Two buttons, not one switching button** — the plan's Context wording
+   ("Button label X (idle/signed-out) … Button label `Sign out` when signed
+   in") is ambiguous; S9 pins two suffix buttons with per-state visibility so
+   every listed label appears exactly in its specified state. If one
+   label-switching button is preferred, it is a small change — decide before
+   S7, not during it.
+3. **No confirmation before Sign out** — the plan specifies none; the wipe is
+   unconditional by design (decision 5) and re-sign-in is cheap. A confirm
+   dialog would introduce strings not in the plan → planner/product decision
+   if wanted.
+4. **No account label in M3** — `org_id`/email display would need new keys +
+   strings; the Context explicitly scopes identity display out (no
+   `oauth-account` key) and M3 ignores `org_id`. The signed-in row is exactly
+   `Signed in`; identity display is an M4+ planner decision.
+
+---
+
 ### S7 — Manual-in-the-loop: real device-flow sign-in, forced refresh, sign-out, clean-profile proof
 
 **Target files:** none in the repo (evidence + "Coder feedback");
 manual-in-the-loop in the **real session** + one assisting harness run.
+
+**Depends on:** S6 (shell bars wired) **and** S9 (the prefs "OpenCode account"
+UI) — both must be checked first; the buttons S7 clicks are S9's.
 
 **Implementation notes:**
 
@@ -925,7 +1131,7 @@ manual-in-the-loop in the **real session** + one assisting harness run.
    `api-key = ''`, `key-auto-detect = false`. Verify beforehand via the
    resolver that no source fires (`none` state in the popup).
 2. **Real sign-in (human):** open prefs (`gnome-extensions prefs`) →
-   "Sign in with OpenCode…" → the browser opens at `verification_uri_complete`
+   "Sign in with OpenCode…" (the S9 button) → the browser opens at `verification_uri_complete`
    (device approval page; `user_code` shown in prefs as the fallback) →
    approve → within one poll `interval` prefs shows `Signed in`. Then:
    - Objective evidence (harness, throwaway shell — tokens flow via dconf,
@@ -941,7 +1147,7 @@ manual-in-the-loop in the **real session** + one assisting harness run.
    `rotated=yes/no` (in-memory compare of the refresh token before/after),
    `expires_in` value — **never token values**. **This is acceptance (b)**
    and settles the contract table's "rotation — source-verified only" row.
-4. **Sign-out (human):** prefs "Sign out" → assert: the best-effort
+4. **Sign-out (human):** prefs "Sign out" (the S9 button) → assert: the best-effort
    revocation POSTs fire (server-side effect is not observable — note that
    in the transcript) and the three keys read `''`/`''`/`0` via `gsettings`
    **and** `dconf read` (acceptance (c) core), popup falls back to the
@@ -1030,7 +1236,7 @@ reports, the planner records the verdict).
       settings-storm collapses to ≤ 1 fetch.
 - [ ] Redaction-safe token-leak counts are 0 across journal + evidence +
       repo for the whole sprint window.
-- [ ] Test values reset; checkboxes S1–S8 all marked (or blockers listed).
+- [ ] Test values reset; checkboxes S1–S9 all marked (or blockers listed).
 
 **Verification (runnable):** the commands of notes 1–4 (sub-checks reuse
 S6's Eval snippets and S7's compare script); final summary pasted into
@@ -1048,6 +1254,7 @@ S6's Eval snippets and S7's compare script); final summary pasted into
 | S4 | `lib/signin.js`, `tests/` | `gjs -m tests/signin-test.js` — no shell (loopback fixtures, fake timer + `openUrl` seams) |
 | S5 | schema, `lib/keys.js`, `tests/` | `gjs -m` + `glib-compile-schemas` — no shell |
 | S6 | `extension.js` (+ maybe `lib/usage.js` hint string) | **Headless fresh-process harness per JS edit** (dconf snapshot/restore wrapper) |
+| S9 | `prefs.js`, `lib/signin.js`/`lib/oauth.js` touch-ups, `tests/` | `gjs -m tests/prefs-account-test.js` (loopback fixtures, no shell) + reopen prefs window / headless `gnome-extensions prefs` + Screenshot for the static states |
 | S7 | — | Real session (prefs hot; browser manual) + one assisting harness run |
 | S8 | — | One consolidating harness run (dconf-safe) + read-only `journalctl` |
 
@@ -1606,6 +1813,11 @@ into the three GSettings keys (access token written last), (c) wiring
 `cancel()` when the prefs window closes. S4 shipped only the flow module as
 briefed; the estimate/ordering decision is yours, and risks 6/7 (prefs process
 lifetime, headless browser launch) stay unverified until S7 either way.
+
+> **Planner status marker (2026-12-10): resolved — task S9 added below
+> (between S6 and S7); it owns (a)–(d). Ordered after S5, before S7. Task IDs
+> S1–S8 were deliberately not renumbered so this recorded feedback stays
+> valid; nothing above is rewritten.**
 
 **Notes / surprises (none blocking):**
 
