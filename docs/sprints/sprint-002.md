@@ -1,0 +1,1022 @@
+# Sprint 002 — M2: Data: API client + live bars
+
+| Field | Value |
+|---|---|
+| Milestone | M2 (ROADMAP.md) |
+| Sprint | 002 (builds on accepted sprint 001) |
+| Owner | `sprint-planner` (plan) / `coder` (execution) |
+| Created | 2026-12-10 |
+| Status | 🚧 in progress |
+| Verification verdict | — (planner fills after execution) |
+
+## Goal
+
+When this sprint is done, the popup's three bars show **live** OpenCode Go
+usage (remaining % = `100 - percent`, status color, reset countdown) fetched
+over Soup 3 from `GET https://opencode.ai/inference/go/v1/usage` with a key
+resolved by priority (GSettings → `auth.json` → local service → legacy
+`account.json`), error states (no key / 401 / 403 / network / bad payload) are
+visible in the popup without crashes or key leakage, and a GSettings-driven
+poll timer (default 300 s, floor 60 s) plus refresh-on-popup-open keep the
+data fresh — with everything (timer, in-flight request, signals) torn down
+cleanly on `disable()`.
+
+## Context
+
+### Sources of truth
+
+- `ROADMAP.md` → M2 scope + acceptance paragraph (authoritative).
+- `docs/research/opencode-api.md` — endpoint, response/error shapes, key
+  sources, UX mapping (verified 2026-12-09). **One correction, verified
+  2026-12-10, see "Machine facts" below: the local service record lives in
+  the XDG *state* dir, not `~/.config/opencode/service.json`.**
+- `docs/research/gnome-shell.md` — §4 Soup 3 recipe, §5 GSettings, §6 dev
+  loop (headless fresh-process harness is the JS loop on this machine),
+  §7 packaging, §8 gotchas (13: Soup timeout defaults to forever).
+- `docs/sprints/sprint-001.md` — M1 evidence and findings (S1–S8 feedback +
+  planner verdict). Everything M1 verified stays true; the popup row
+  structure, headless harness pattern and redaction rules below are taken
+  from there.
+- `README.md` — project map; `extension/lib/` is the planned home of the api
+  client / key resolver / formatter.
+
+### API contract (from `docs/research/opencode-api.md`, verified live)
+
+```
+GET https://opencode.ai/inference/go/v1/usage
+Authorization: Bearer <api-key>
+```
+
+HTTP 200 body:
+
+```json
+{
+  "usage": {
+    "rolling":  { "status": "ok", "percent": 30,  "resetsAt": "2026-11-21T15:00:00.000Z" },
+    "weekly":   { "status": "rate-limited", "percent": 100, "resetsAt": "2026-11-23T00:00:00.000Z" },
+    "monthly":  { "status": "ok", "percent": 50,  "resetsAt": "2026-12-01T00:00:00.000Z" }
+  }
+}
+```
+
+- `percent` is **used** (0–100); bars show **remaining** = `100 - percent`
+  (clamp to 0–100). `status` ∈ `ok` | `rate-limited`. `resetsAt` is ISO 8601
+  (before the 5-hour window starts it reads 5 h from now — treat uniformly as
+  a countdown, research "open questions").
+- Errors:
+
+| HTTP | Body | Meaning | UI state |
+|---|---|---|---|
+| 401 | `{"error":{"type":"authentication_error","code":"api_key_expired",...}}` | invalid or expired key | `auth-expired` ("Key expired or invalid") |
+| 403 | `{"type":"error","error":{"type":"EntitlementError","message":"OpenCode Go subscription required."}}` | key valid, no Go subscription | `entitlement` |
+
+**User-Agent finding (verified live 2026-12-10):** Cloudflare in front of
+`opencode.ai` returns `403 text/plain "error code: 1010"` (bot-signature
+block) to `Python-urllib/*` UAs. `libsoup/3.6.4`, a descriptive UA and
+`curl/8.6.0` all pass with HTTP 200. ⇒ the client must set an **explicit**
+`User-Agent: opencode-limits/0.1 (gnome-shell-extension)` (verified passing —
+do not rely on libsoup's default), and a `403` with a non-JSON `error code:
+1010` body must classify as `http-error`, never as `entitlement`. A live 403
+EntitlementError is **not reachable** on this machine (every stored key is
+either Go-valid or blocked at CF / expired at 401) — the entitlement state is
+verified via fixtures + the render seam (see S5).
+
+### Key resolver — sources, exact shapes (all machine-verified 2026-12-10, read-only)
+
+Priority (ROADMAP M2). First hit wins; return `{key, source}` with
+`source` ∈ `'settings' | 'auth-json' | 'service' | 'account-json' | 'none'`.
+Never log/echo the key or the service password; key files are read-only.
+
+1. **GSettings `api-key`** (non-empty string) → source `settings`.
+2. **Auto-detect `auth.json`** —
+   `${GLib.get_user_data_dir()}/opencode/auth.json` (on this machine
+   `~/.local/share/opencode/auth.json`):
+
+   ```json
+   {
+     "openrouter":   { "type": "key", "key": "<73 chars>" },
+     "opencode-go":  { "type": "key", "key": "<51 chars>" },
+     "cloud_ru":     { "type": "key", "key": "<81 chars>" }
+   }
+   ```
+
+   Take `.["opencode-go"].key` if it is a non-empty string; ignore all other
+   integrations. → source `auth-json`.
+3. **Local service** —
+   `${GLib.get_user_state_dir()}/opencode/service.json` (on this machine
+   `~/.local/state/opencode/service.json`; **not** `~/.config/opencode/
+   service.json` — the research doc's path claim is outdated, see Machine
+   facts). Record shape (verified live):
+
+   ```json
+   { "id": "<str>", "version": "<str>", "url": "http://127.0.0.1:<dynamic-port>",
+     "pid": 12345, "password": "<43 chars>" }
+   ```
+
+   Then `GET <url>/api/credential` authenticated with **HTTP Basic**
+   `opencode:<password>` (username literal `opencode`; this is what the
+   OpenCode CLI's own embedded client does — verified in the CLI binary and
+   live). Response (verified live 2026-12-10):
+
+   ```json
+   { "data": [
+     { "id": "<str>", "integrationID": "opencode-go", "label": "API key",
+       "active": true, "value": { "type": "key", "key": "<51 chars, == auth.json key>" } }
+   ] }
+   ```
+
+   Selection rule: the entry with `integrationID === 'opencode-go' &&
+   active === true && value.type === 'key'` → `value.key`. Live store shows 5
+   entries incl. two `cloud_ru` entries (same integrationID, different
+   `active`) and an `opencode` entry with `value.type: 'oauth'` and an **empty**
+   key — the rule must skip those. → source `service`. Requests here go to
+   `127.0.0.1` only (AGENTS: external requests only to the documented
+   `opencode.ai` endpoints; the local service is a documented key source).
+   Timeout ~2 s; on any failure fall through to the next source.
+4. **Legacy `account.json`** —
+   `${GLib.get_user_data_dir()}/opencode/account.json`:
+
+   ```json
+   { "version": 1,
+     "accounts": { "<id>": { "id": "<str>", "serviceID": "opencode-go",
+                             "description": "<str>",
+                             "credential": { "type": "key", "key": "<67 chars>" } } },
+     "active": { "openrouter": "<id>", "opencode-go": "<id>" } }
+   ```
+
+   Take `accounts[ active["opencode-go"] ].credential.key`. → source
+   `account-json` (**tagged legacy**). Verified stale: its key returns
+   `401 api_key_expired`. On a 401 resolved from this source the popup hint
+   must say the legacy key expired (ROADMAP: "key expired" hint on 401).
+5. Nothing found → `{key: null, source: 'none'}`.
+
+Malformed JSON / missing files / wrong types ⇒ that source is skipped
+silently (no throw, no log of file contents).
+
+**Gated by `key-auto-detect` (new GSettings key, see below):** when false,
+sources 2–4 are skipped entirely (only the manual key applies).
+
+### Machine facts verified 2026-12-10 by `sprint-planner` (to be merged into `docs/research/opencode-api.md` by the planner)
+
+1. The local service record is `~/.local/state/opencode/service.json`
+   (XDG state dir; matches the OpenCode CLI's own discovery code: state dir
+   + `/opencode/service.json`), shaped `{id, version, url, pid, password}`,
+   with `url = http://127.0.0.1:<dynamic port>` (observed listening; port
+   changes per service start). Auth = Basic `opencode:<password>`.
+   `GET /api/credential` verified HTTP 200 with the shape above.
+2. `~/.config/opencode/service.json` exists but contains
+   `{remoteAccepted, password, remote: {route}}` — remote-tunnel config,
+   **no port**; it cannot be used to find the local service. The research
+   doc's "port + password from `~/.config/opencode/service.json`" claim is
+   outdated for CLI 2.4.4 and must be corrected (planner-owned doc).
+3. CF 1010 UA blocking (see API contract above).
+4. `gjs -m` can `import gi://Soup` (use `gi://Soup?version=3.0` to silence
+   the multi-version warning) and `gi://Gio` — so `extension/lib/*.js` is
+   unit-testable **outside any shell** with plain gjs (the fast loop).
+
+### GSettings (schema from sprint 001 S1 — do not rename existing keys)
+
+- `api-key` (`s`, default `''`) — manual override, priority 1.
+- `polling-interval` (`i`, default `300`, range 60–3600) — poll period in
+  seconds; the timer clamps to ≥ 60 regardless (AGENTS networking rule).
+- **NEW (S5, for planner ratification):** `key-auto-detect` (`b`, default
+  `true`) — allows sources 2–4 of the resolver. Needed to make the
+  "no key configured" state reachable in tests without touching the user's
+  real key files (which are strictly read-only), and it is genuine user
+  control (manual-key-only mode). M4 may expose it in prefs.
+
+### Soup 3 recipe (`docs/research/gnome-shell.md` §4, gotcha 13)
+
+```js
+import Soup from 'gi://Soup';   // shell process already runs Soup 3
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+
+Gio._promisify(Soup.Session.prototype, 'send_and_read_async', 'send_and_read_finish');
+this._soup = new Soup.Session({timeout: 30});        // seconds; 0 = hang risk
+this._cancellable = new Gio.Cancellable();
+
+const msg = Soup.Message.new('GET', url);
+msg.request_headers.append('Authorization', `Bearer ${key}`);
+msg.request_headers.append('User-Agent', 'opencode-limits/0.1 (gnome-shell-extension)');
+const bytes = await this._soup.send_and_read_async(msg, GLib.PRIORITY_DEFAULT, this._cancellable);
+const text = new TextDecoder().decode(bytes.get_data());
+```
+
+- One session per extension lifetime: create in `enable()`, `destroy()`
+  (`session.abort()`) + `cancellable.cancel()` in `disable()`.
+- **Never** log the `Authorization`/`Basic` header, the key, or the service
+  password. Log lines may contain status codes and error `code`/`type` only.
+- Transport errors surface as thrown `GLib.Error`: `Gio.IOErrorEnum.CANCELLED`
+  (disable-time; swallow, render nothing) vs everything else
+  (→ `network-error`).
+
+### Popup state model (built on M1's row structure — sprint-001 S5)
+
+Keep the 3 menu-stacked bar rows (ornament + title `St.Label` + track `St.Bin`
++ fill `St.Bin` + suffix `St.Label`) and the "Preferences" action. Changes:
+
+- Row gains one more child: countdown `St.Label`, text
+  `resets in ${formatCountdown(resetsAt)}`.
+- Suffix label becomes `${remaining}% left` with remaining =
+  `clamp(100 - percent, 0, 100)`.
+- Fill gains a status modifier class:
+  `opencode-limits-status-ok` (`#3584e4`) or
+  `opencode-limits-status-limited` (`#c01c28`) — hex/rgba literals only
+  (S5 finding C: `-st-accent-color`/`alpha(@theme_*,…)` are not safely
+  portable to 45; M4 owns the themed upgrade).
+- A **status row** (`PopupMenu.PopupBaseMenuItem({reactive: false})` with
+  `St.Label` primary + `St.Label` hint, classes
+  `opencode-limits-status-row` / `-error` / `-hint`) is inserted **above**
+  the bar rows whenever the state is not plain `ok`. Exact strings (binary
+  acceptance — do not reword):
+
+  | State | Primary label | Hint label |
+  |---|---|---|
+  | `none` | `No API key configured` | `Set an API key in Preferences` |
+  | `auth-expired` (any source) | `Key expired or invalid` | `Create a new key in the OpenCode Console` |
+  | `auth-expired` + source `account-json` | `Key expired or invalid` | `Legacy OpenCode login key expired — create a new key` |
+  | `entitlement` | `OpenCode Go subscription required` | `` (empty) |
+  | `network-error` (no cached data) | `Network error` | `Will retry automatically` |
+  | `network-error` (cached data shown) | `Network error` | `Showing last data` |
+  | `http-error` | `Service error` | `HTTP ${code}` |
+  | `bad-payload` | `Unexpected server response` | `` (empty) |
+
+- Data rule: on any error state, **keep last-known bars if a previous fetch
+  succeeded** (countdown keeps rendering; `Showing last data` hint), else
+  zero the bars (fills `width: 0em`, suffix `0% left` is wrong — use `–`).
+  Simpler binary form: *keep-or-zero*, never partial.
+- Render methods must be seams callable without a network:
+  `_renderUsage(model)` and `_renderError(kind, source)` on the extension;
+  debug handles on the indicator (S1 precedent `this._indicator._barFills`):
+  keep it, and add `this._indicator._lastModel`, `._lastFetchAt`,
+  `._fetchCount`, `._pollInterval`, `._state` (`{kind, source}`). Eval can
+  drive `_renderError('entitlement')` etc. and read the handles (Eval code
+  cannot contain `import`; it can only call/inspect handles).
+
+### Pure formatting contract (for `tests/usage-test.js`, fixed clock)
+
+`formatCountdown(isoString, nowMs)` with `now = 2026-12-10T12:00:00Z`:
+
+| resetsAt | output |
+|---|---|
+| `2026-12-10T14:15:00Z` | `2h 15m` |
+| `2026-12-10T12:45:00Z` | `45m` |
+| `2026-12-10T12:00:30Z` | `<1m` |
+| `2026-12-10T11:59:00Z` (past) | `now` |
+| `2026-12-13T10:00:00Z` | `2d 22h` |
+| missing / unparseable | `unknown` |
+
+`remainingPercent(p)`: `30→70`, `100→0`, `0→100`, `150→0` (clamp), `-5→100`
+(clamp).
+
+`classifyResponse(status, bodyText)`:
+
+| Input | kind |
+|---|---|
+| 200 + valid usage JSON | `ok` |
+| 200 + unparseable/other JSON | `bad-payload` |
+| 401 (+ any body) | `auth-expired` (keep `errorCode` if `error.code` readable) |
+| 403 + JSON `error.type === 'EntitlementError'` | `entitlement` |
+| 403 + text `error code: 1010` (or any non-entitlement body) | `http-error` |
+| 429 / other 4xx / 5xx | `http-error` |
+| transport throw, not cancelled | `network-error` (via `classifyTransportError`) |
+| `Gio.IOErrorEnum.CANCELLED` | `cancelled` (render nothing) |
+
+### Dev loop (sprint-001 S3/S8 reality — research §6 already updated)
+
+- **lib/ + tests (S1–S3): plain `gjs -m tests/<x>-test.js` — no shell at
+  all.** This is the fastest loop of the project; iterate there first.
+- **extension.js / lib JS used by the shell (S4–S6): headless
+  fresh-process harness per JS edit** (ESM cache: disable/enable never
+  re-reads JS — gotcha 1):
+
+  ```bash
+  dbus-run-session gnome-shell --headless --no-x11 --virtual-monitor 1920x1080 \
+    --wayland --unsafe-mode
+  # inside that throwaway session (user session untouched):
+  ./scripts/reload.sh            # or: gnome-extensions enable <uuid>
+  gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell \
+    --method org.gnome.Shell.Extensions.GetExtensionErrors "['opencode-limits@malyshevio.github.io']"
+  # accept both ([],) and (@as [],) — gdbus marshals empty as (@as [],) here
+  ```
+
+  Eval (needs `--unsafe-mode`): `org.gnome.Shell.Eval` — `Main` resolves
+  there; `items[i].activate(null)` (pass `null`, S4 finding B); the extension
+  state object is reachable via `Main.extensionManager.lookup('<uuid>').stateObj`
+  (S8 leak sweep used this route). Screenshots of the virtual monitor via
+  `org.gnome.Shell.Screenshot` (S2 precedent). Harness scripts live in
+  `/tmp/opencode/` (S2 precedent — never in `scripts/`).
+- CSS-only tweaks → `./scripts/reload.sh` (disable→enable re-reads
+  stylesheet). Prefs → just reopen the window (fresh service process).
+- `./scripts/devkit.sh` exits 1 on this machine **by design** (S3: no nested
+  window possible on plain GNOME 50+ builds) — do not treat it as a blocker.
+- Politeness budget for live API calls: ~15–25 one-shot requests for the
+  whole sprint. Keep `polling-interval` at `3600` in harness runs and drive
+  refreshes manually (popup open / Eval `_refresh()`), except the single S6
+  timer test which uses 60 s once. Never run a loop of live requests.
+
+### Secrets & redaction rule (AGENTS + sprint-001 practice, tightened)
+
+- Real key material (`auth.json`, `account.json`, `service.json` values) is
+  read **in memory only** — never echoed, never on a command line (argv is
+  world-readable via `ps` and lands in shell history), never copied to
+  `/tmp`, never written outside GSettings.
+- Test values that MAY appear in logs/evidence: dummy literals like
+  `dummy-invalid-key-m2` (safe by construction).
+- Usage numbers (`percent`, `resetsAt`, statuses) are **not** secrets and may
+  be recorded in evidence (research verification log does).
+- Log-hygiene check for real key material must itself be redaction-safe:
+
+  ```bash
+  python3 - <<'EOF'
+  # reads the key values in memory, greps logs, prints COUNTS ONLY
+  # (pattern built from the file contents; nothing secret is ever printed)
+  EOF
+  ```
+
+  plus the literal grep for `dummy-invalid-key-m2` (expect 0 hits in journal
+  outside `gsettings-raw:`-marked CLI echoes).
+
+### Packaging (sprint-001 S7 + orchestrator decision for M2)
+
+- `scripts/pack.sh` ships `lib/` via `--extra-source=lib` **only when
+  `extension/lib/` is non-empty** (S7 finding C ratified). Once M2 fills
+  `lib/`, the gate flips on automatically and the zip audit whitelist allows
+  `lib/*` only then. `./scripts/pack.sh` must pass its audit — that is the
+  packaging acceptance for M2.
+- Plain `gnome-extensions pack extension/` will now produce a zip WITHOUT
+  `lib/` (broken). Per the orchestrator this is **no longer a requirement**
+  for M2; record it in evidence and note that README's "plain pack must work"
+  line is stale (README is planner-owned — file as feedback, don't edit).
+- Fixtures and tests live in `tests/` (outside the pack root) — nothing from
+  `tests/` may end up in the zip.
+
+## Tasks
+
+Checkbox convention: the coder marks `- [x]` when done and appends any
+blocker to "Coder feedback" at the bottom. Acceptance criteria are binary.
+Each task = one commit (AGENTS: Conventional Commits, suggested scopes:
+`feat(api)`, `feat(keys)`, `feat(indicator)`, `feat(scripts)`, `test`).
+
+---
+
+### S1 — `lib/usage.js`: pure usage model, formatting, error classification
+
+**Target files:** `extension/lib/usage.js`, `tests/usage-test.js`
+
+**Implementation notes:**
+
+1. `extension/lib/usage.js` — plain ESM, **no `gi://` imports** (pure JS so
+   it runs under bare `gjs -m` and later in the shell). Exports:
+   - `parseUsage(json)` → `{rolling, weekly, monthly}`, each
+     `{status, percent, resetsAt}`; throws a plain `Error` on wrong shape
+     (missing `usage`, missing one of the three keys, non-numeric
+     `percent`).
+   - `remainingPercent(percent)` → `Math.min(100, Math.max(0, 100 - percent))`.
+   - `formatCountdown(isoString, nowMs)` → exact strings per the Context
+     table (`2h 15m`, `45m`, `<1m`, `now`, `2d 22h`, `unknown`). Use
+     `Date.parse` for the ISO input; compute whole d/h/m from the delta.
+   - `classifyResponse(status, bodyText)` → `{kind, httpStatus, errorCode?}`
+     per the Context mapping table (403 entitlement only when the JSON body
+     carries `error.type === 'EntitlementError'`; the CF `error code: 1010`
+     text body ⇒ `http-error`).
+   - `classifyTransportError(e)` → `'cancelled'` for
+     `e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED)`-style cancel
+     errors — but keep this gi-free: accept a `isCancelled` boolean or duck-
+     type `e.code === 19`? **Decide simply:** `classifyTransportError(e,
+     cancelled)` takes an explicit boolean from the caller; keep the module
+     pure.
+   - `statusHint(kind, source, httpStatus)` → the exact hint strings from
+     the Context table (including the `account-json` legacy variant and the
+     cached/no-cached variants for `network-error` — pass `hasCachedData`).
+2. `tests/usage-test.js` — `gjs -m tests/usage-test.js`, plain
+   `console.log`/`throw` assertions (no test framework):
+   - every row of the countdown table (fixed `now`), the
+     `remainingPercent` cases, and one classify case per table row
+     (fixtures inline as strings; include the exact research 401 body, the
+     exact 403 EntitlementError body, the literal `error code: 1010\n`
+     body, and a malformed body).
+   - `parseUsage` on the research 200 sample returns the three objects with
+     `percent` 30/100/50 and status `ok`/`rate-limited`/`ok`; two malformed
+     samples throw.
+   - print `PASS <name>` per assertion and `ALL PASS` at the end; any
+     failure throws (non-zero exit).
+   - fixture strings must contain no real key material (they contain none —
+     the bodies above are key-free).
+
+**Acceptance criteria:**
+
+- [x] `gjs -m tests/usage-test.js` exits 0 and prints `ALL PASS`.
+- [x] The exact-strings tables hold: the 6 countdown outputs, the 5
+      remaining-percentage outputs, one classify kind per mapping-table row.
+- [x] `usage.js` contains zero `gi://` imports and zero logging of
+      body/header content (grep: no `console`/`log` in `usage.js`).
+
+**Verification (runnable):**
+
+```bash
+cd /home/god/github.com/malyshevio/gnome-shell-opencode-indicator
+gjs -m tests/usage-test.js && echo USAGE-TEST-OK
+grep -nE "gi://|console\.|\.log\(" extension/lib/usage.js && echo 'FAIL: impure' || echo PURE-OK
+```
+
+**Dev loop:** `gjs -m` only — no shell, no reload.
+
+---
+
+### S2 — `lib/keys.js`: key resolver (priority chain)
+
+**Target files:** `extension/lib/keys.js`, `tests/keys-test.js`,
+`tests/fixtures/` (dummy values only)
+
+**Implementation notes:**
+
+1. `extension/lib/keys.js` — ESM. Export
+   `async function resolveKey({getSettingsValue, getAutoDetect, dataDir,
+   stateDir, fetchJson, timeoutMs})` → `{key, source}` /
+   `{key: null, source: 'none'}`. All environment access injected (no
+   hidden `GLib` calls) so the pure test can run it with fixture dirs; the
+   extension passes real values (`GLib.get_user_data_dir()`,
+   `GLib.get_user_state_dir()`, a Soup-backed `fetchJson`, settings getters).
+   A `gi://`-free module is preferred; if Gio file reads are used, the
+   module still runs under `gjs -m` (Gio is available there — verified) —
+   either way keep it testable via injected paths.
+2. Chain exactly per Context: `settings` (skip if empty) → if
+   `getAutoDetect()`: `auth.json` (`.["opencode-go"].key`) → `service`
+   (read `service.json`; `GET <url>/api/credential` with Basic
+   `base64('opencode:' + password)`; select
+   `integrationID === 'opencode-go' && active === true && value.type === 'key'`)
+   → `account.json` (`accounts[active["opencode-go"]].credential.key`) →
+   `none`. Source tags exactly: `settings`, `auth-json`, `service`,
+   `account-json`, `none`.
+3. Robustness: missing file, invalid JSON, wrong types, empty key strings,
+   non-200 service response, service timeout (~2 s) ⇒ fall through to the
+   next source **silently** (no throw, no content logging). The service call
+   receives the caller's `fetchJson` with its own short timeout.
+4. `tests/keys-test.js` — fixture dirs under `tests/fixtures/` with **dummy**
+   keys (`fixture-key-settings`, `fixture-key-authjson`, `fixture-key-service`,
+   `fixture-key-account`, …) and a stub `fetchJson`:
+   - priority: with all four present → `settings` wins; without settings →
+     `auth-json`; without auth.json → `service`; only account.json →
+     `account-json`; nothing → `none`.
+   - `key-auto-detect=false` → only `settings`/`none` possible.
+   - the 5-entry service fixture (two `cloud_ru`, one `opencode` `oauth`
+     entry with empty key, one `openrouter`, one `opencode-go`) selects the
+     `opencode-go` active key entry; a fixture where `opencode-go` is
+     `active: false` falls through to `account-json`.
+   - malformed JSON in each file ⇒ falls through, no throw.
+   - account.json fixture with `active["opencode-go"]` pointing at an
+     account whose `serviceID` is `opencode-go` resolves the right account;
+     an `active` entry pointing at a missing account id falls through.
+5. **Live spot-check** (also part of verification, run with `gjs -m`, real
+   files read-only): on this machine with `api-key` empty and auto-detect on,
+   `resolveKey` returns `source === 'auth-json'` and a key of length 51 —
+   assert length only, never print the key.
+
+**Acceptance criteria:**
+
+- [ ] `gjs -m tests/keys-test.js` exits 0, `ALL PASS`, covering every bullet
+      in note 4.
+- [ ] Live spot-check passes: `source` is `auth-json` on the dev machine and
+      the captured output contains no key substring (redaction-safe count
+      check → 0).
+- [ ] `grep` of `keys.js` + test output shows no logging of `key`,
+      `password`, or file contents (no `console`/`.log(` in `keys.js`).
+
+**Verification (runnable):**
+
+```bash
+cd /home/god/github.com/malyshevio/gnome-shell-opencode-indicator
+gjs -m tests/keys-test.js && echo KEYS-TEST-OK
+# live spot-check script: tests/keys-test.js --live (prints only "source=auth-json keylen=51")
+gjs -m tests/keys-test.js --live && echo KEYS-LIVE-OK
+grep -nE "console\.|\.log\(" extension/lib/keys.js && echo 'FAIL: logging' || echo NO-LOG-OK
+```
+
+**Dev loop:** `gjs -m` only. Note the fixture keys are dummies and may
+appear in test output; real values never may.
+
+---
+
+### S3 — `lib/client.js`: Soup 3 usage client (+ live checks)
+
+**Target files:** `extension/lib/client.js`, `tests/client-live-test.js`
+
+**Implementation notes:**
+
+1. `extension/lib/client.js` — ESM, `gi://Soup?version=3.0` is fine here
+   (bare `gi://Soup` in the shell is already Soup 3; the query form is for
+   plain gjs). Export class `UsageClient`:
+   - `constructor({baseUrl = 'https://opencode.ai', userAgent =
+     'opencode-limits/0.1 (gnome-shell-extension)', timeoutSec = 30})` —
+     create the `Soup.Session` **once** here
+     (`Gio._promisify(Soup.Session.prototype, 'send_and_read_async',
+     'send_and_read_finish')` at module top).
+   - `async fetchUsage(key, cancellable)` → `{kind: 'ok', usage}` (via
+     `parseUsage`) or `{kind: <error kind>, httpStatus, errorCode}` via
+     `classifyResponse` / `classifyTransportError`. Sends
+     `GET ${baseUrl}/inference/go/v1/usage` with `Authorization: Bearer …`
+     and the explicit `User-Agent` (both appended to
+     `msg.request_headers`; the Authorization value must never appear in any
+     log or error message).
+   - `async fetchJson(url, {headers, timeoutMs, cancellable})` — small
+     generic GET returning `{status, bodyText}` for `keys.js`'s local-service
+     call (Basic header passed in by the caller).
+   - `destroy()` — `this._session.abort()`; safe to call twice.
+2. `tests/client-live-test.js` — `gjs -m`, reads real keys **in memory**
+   (via `GLib.get_user_data_dir()` paths, never printing them), prints only
+   statuses/kinds:
+   - **live 200:** `fetchUsage` with the `auth.json` `opencode-go` key →
+     `kind === 'ok'`, three usage objects, `percent` values in 0–100
+     (print the percents — they are not secrets).
+   - **live 401 (expired key):** `fetchUsage` with the legacy
+     `account.json` key → `kind === 'auth-expired'`, `errorCode ===
+     'api_key_expired'` (print `HTTP 401 code=api_key_expired`, nothing
+     else).
+   - **network error:** `fetchUsage` against
+     `baseUrl = 'http://127.0.0.1:1'` (instant refusal) →
+     `kind === 'network-error'`.
+   - **cancellation:** start `fetchUsage` against the live endpoint with a
+     fresh `Gio.Cancellable`, cancel it immediately → the promise settles
+     with `kind === 'cancelled'`, no unhandled rejection, process exits 0.
+   - **UA check:** `grep -q 'User-Agent' extension/lib/client.js` from the
+     test or a plain grep in verification; the live 200 itself proves the UA
+     passes Cloudflare (CF 1010 would fail it).
+3. Keep requests strictly to `opencode.ai` (+ the injected base URL for the
+   network-error case) and `127.0.0.1` (via `fetchJson`, used by S2).
+
+**Acceptance criteria:**
+
+- [ ] `gjs -m tests/client-live-test.js` exits 0 printing all five results
+      (`ok` with 3 percents, `auth-expired code=api_key_expired`,
+      `network-error`, `cancelled`, and the UA presence check).
+- [ ] `client.js` contains no logging of the Authorization/Basic header, key,
+      or password (grep for `Authorization` in log statements → none; no
+      `console`/`.log(` at all).
+- [ ] The redaction-safe key-leak count over the test output = 0.
+
+**Verification (runnable):**
+
+```bash
+cd /home/god/github.com/malyshevio/gnome-shell-opencode-indicator
+gjs -m tests/client-live-test.js && echo CLIENT-LIVE-OK
+grep -n 'User-Agent' extension/lib/client.js && echo UA-OK
+grep -nE "console\.|\.log\(" extension/lib/client.js && echo 'FAIL: logging' || echo NO-LOG-OK
+# redaction-safe leak count over the captured test output (python, counts only)
+```
+
+**Dev loop:** `gjs -m` only — no shell. Live calls are one-shot (~4
+requests total in this task).
+
+---
+
+### S4 — Wire live data into the popup (happy path)
+
+**Target files:** `extension/extension.js`
+
+**Implementation notes:**
+
+1. In `enable()`: create `this._client = new UsageClient(...)`, one shared
+   `this._cancellable = new Gio.Cancellable()`; keep M1's indicator/rows but
+   render through two seams:
+   - `async this._refresh()` — resolve key (`resolveKey` with real dirs,
+     `this.getSettings()` getters, `this._client.fetchJson`), then
+     `fetchUsage`; on `kind === 'ok'` call `this._renderUsage(model)`, else
+     `this._renderError(kind, source)` (S5 fills the error rendering; for
+     S4 a minimal `console`-free fallback — the status row may render the
+     `none`/`http-error` strings already, it is cheap).
+   - `this._renderUsage(model)` — for each of `rolling`→`5-hour`,
+     `weekly`→`Weekly`, `monthly`→`Monthly`: fill inline width
+     `fillWidthStyle(remainingPercent(percent) / 100)` (keep M1's
+     `fillWidthStyle` — note S5's `7em` trimming nuance), suffix label
+     `${remaining}% left`, countdown label `resets in
+     ${formatCountdown(resetsAt, Date.now())}`, fill style class toggles
+     `opencode-limits-status-ok` / `-limited` per `status`.
+2. Debug handles on the indicator (kept across disable? no — they die with
+   the indicator): `this._indicator._barFills` (keep), `._lastModel`,
+   `._lastFetchAt` (ms), `._fetchCount`, `._state = {kind, source}`.
+3. `enable()` kicks off `this._refresh()` fire-and-forget with
+   `.catch()` that renders `network-error` (never an unhandled rejection);
+   after `await`, re-check `this._indicator` is non-null before touching
+   actors (disable may have raced).
+4. `disable()` (still **synchronous**, comment-aware check below):
+   `this._cancellable.cancel()`, `this._client.destroy()`, null both,
+   destroy indicator (as M1). No `timeout_add` yet (S6 owns the timer).
+5. No `Gtk`/`Adw`; no `vertical`; `menu.close()` stays no-arg.
+
+**Acceptance criteria:**
+
+- [ ] In the headless harness with `api-key` empty (auto-detect on), after
+      enable + one refresh the Eval'd handles show `._state.kind === 'ok'`,
+      `._fetchCount === 1`, and the three fills' inline widths are exactly
+      `fillWidthStyle(remaining/100)` for the percents of `._lastModel`
+      (compare strings, e.g. `width: 6.4em`), suffix labels read
+      `N% left` with `N === 100 - percent`, and each countdown label is
+      `resets in …` matching `formatCountdown` for that `resetsAt`.
+- [ ] Live cross-check within the same harness run: a reference
+      `fetchUsage` (in-memory key) seconds apart returns percents that match
+      `._lastModel` exactly (on mismatch, re-fetch once and compare again —
+      rolling-window drift is the only tolerated cause; record both values
+      if it still mismatches and report as blocker).
+- [ ] `GetExtensionErrors` `(@as [],)`, zero `JS ERROR` in the throwaway
+      shell log, and the redaction-safe key-leak count = 0.
+
+**Verification (runnable):** headless fresh-process harness (Context dev
+loop), script in `/tmp/opencode/s4/`:
+
+```bash
+# inside the throwaway session:
+./scripts/reload.sh     # or gnome-extensions enable <uuid>
+gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell \
+  --method org.gnome.Shell.Eval "const i = Main.panel.statusArea['opencode-limits@malyshevio.github.io'];
+    [i._state, i._fetchCount, i._barFills.map(f => f.style),
+     i._lastModel].map(x => JSON.stringify(x)).join(' | ')"
+gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell \
+  --method org.gnome.Shell.Extensions.GetExtensionErrors "['opencode-limits@malyshevio.github.io']"
+```
+
+plus a screenshot (`org.gnome.Shell.Screenshot`) showing three bars with
+distinct live fill lengths. Usage percents may appear in evidence.
+
+**Dev loop:** headless fresh-process harness per JS edit (`extension.js` +
+`lib/` are ESM-cached together — a new shell process reads both). Never
+`reload.sh` for JS changes.
+
+---
+
+### S5 — Error & no-key states + status row (+ `key-auto-detect` schema key)
+
+**Target files:** `extension/extension.js`, `extension/stylesheet.css`,
+`extension/schemas/org.gnome.shell.extensions.opencode-limits.gschema.xml`
+
+**Implementation notes:**
+
+1. Schema: add `key-auto-detect` (`b`, default `true`, English
+   summary/description: "Use API keys auto-detected from a local OpenCode
+   installation when no key is set manually"). Recompile
+   (`glib-compile-schemas --strict` via `install-dev.sh`). **Deviation to
+   ratify:** not in ROADMAP M2's literal scope (rationale in Context — it is
+   what makes `none`/no-key testable without touching read-only key files,
+   and it is real user control). If the planner rejects, the fallback is
+   testing `none` only at the pure level — report, don't silently drop.
+2. `this._renderError(kind, source)` implements the exact strings table from
+   Context: status row (primary + hint `St.Label`s, inserted above the bar
+   rows once and reused — keep a handle to it, create lazily on first error
+   and `visible = false` when back to `ok`), and the keep-or-zero data rule
+   (last-known bars kept with `Showing last data` hint on
+   `network-error`/`http-error` when `._lastModel` exists; zeroed fills
+   `width: 0em`, suffix `–`, countdown `–` otherwise).
+3. `_renderError('auth-expired', 'account-json')` shows the legacy hint
+   string; `_renderError('auth-expired', 'settings')` shows the generic one.
+4. Status row CSS: `.opencode-limits-status-row` / `-error` (primary label,
+   `#c01c28`) / `-hint` (secondary, dimmed gray `rgba(128,128,128,1)`) —
+   literals only (S5 finding C). No new fonts/weights beyond what M1 used.
+5. The resolver result's `source` feeds `_renderError`; the client's kinds
+   feed it verbatim (`none`, `auth-expired`, `entitlement`, `network-error`,
+   `http-error`, `bad-payload`).
+
+**Acceptance criteria:**
+
+- [ ] `glib-compile-schemas --strict extension/schemas/` exits 0 and
+      `key-auto-detect` reads back `true` via `gsettings` CLI.
+- [ ] Eval seam test (headless harness): for each of the 7 table states
+      (incl. both `auth-expired` hint variants and both `network-error`
+      variants), `ind._renderError(kind, source)` renders the exact primary
+      and hint label texts (compare strings) and the status row is visible;
+      `ind._renderUsage(lastModel)` afterwards hides the status row and
+      restores bars.
+- [ ] Live end-to-end 401: `api-key` = `dummy-invalid-key-m2` (safe literal)
+      + auto-detect on → after refresh the popup shows primary
+      `Key expired or invalid` (the real 401 flowed through client +
+      classify + render; `._state.kind === 'auth-expired'`).
+- [ ] Live end-to-end no-key: `api-key` = `''`, `key-auto-detect` = `false`
+      → primary `No API key configured` and zeroed bars, `._state.kind ===
+      'none'`; restoring `key-auto-detect` = `true` returns to `ok` bars
+      after a refresh.
+- [ ] No `JS ERROR`, `GetExtensionErrors` `(@as [],)`, no key material in
+      logs (the dummy literal grep: 0 hits in journal outside
+      `gsettings-raw:` echoes).
+
+**Verification (runnable):** headless harness, `/tmp/opencode/s5/`:
+
+```bash
+# 1) schema
+glib-compile-schemas --strict extension/schemas/ && echo SCHEMA-OK
+GSETTINGS_SCHEMA_DIR=$PWD/extension/schemas gsettings get org.gnome.shell.extensions.opencode-limits key-auto-detect  # → true
+# 2) inside throwaway session, per state:
+gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell \
+  --method org.gnome.Shell.Eval "const i = Main.panel.statusArea['opencode-limits@malyshevio.github.io'];
+    i._renderError('entitlement'); JSON.stringify(i._state)"
+#    then read the status-row labels via the row handles (see note 2)
+# 3) live 401:  gsettings --schemadir … set … api-key 'dummy-invalid-key-m2'  → enable → refresh → screenshot + Eval
+# 4) live none: gsettings … set … api-key '' ; gsettings … set … key-auto-detect false → refresh → Eval
+# 5) restore:   api-key '' ; key-auto-detect true ; polling-interval 300
+```
+
+Screenshots for the `auth-expired` and `none` states into
+`/tmp/opencode/s5/`. Afterwards reset test values (acceptance bullet 5).
+
+**Dev loop:** headless harness per JS edit; the schema change needs
+`install-dev.sh` (recompile) before the harness run.
+
+---
+
+### S6 — Poll timer + refresh-on-popup-open + clean disable
+
+**Target files:** `extension/extension.js`
+
+**Implementation notes:**
+
+1. Timer: `this._timerId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT,
+   interval, () => { this._refresh().catch(noop); return GLib.SOURCE_CONTINUE; })`
+   with `interval = Math.max(60, settings.get_int('polling-interval'))`
+   (default 300). Store `this._indicator._pollInterval = interval` for
+   introspection.
+2. `this._settingsChangedId = settings.connect('changed::polling-interval',
+   …)` → `GLib.source_remove(old)`, re-arm with the new clamped interval
+   (update `_pollInterval`). Also connect `changed::api-key` and
+   `changed::key-auto-detect` → trigger one `_refresh()` (settings edits are
+   user-driven; still gate with the same in-flight guard).
+3. Refresh-on-open:
+   `this._menuOpenId = this._indicator.menu.connect('open-state-changed',
+   (menu, open) => { if (open) this._maybeRefresh(); })` where
+   `_maybeRefresh()` refreshes only if `Date.now() - this._lastFetchAt >=
+   60000` (AGENTS: never more often than once per minute) and no request is
+   in flight (`this._inFlight` guard; `_refresh()` sets/clears it).
+4. `disable()` (synchronous) now also: `GLib.source_remove(this._timerId)`
+   when non-zero → null; `GLib.source_remove(this._settingsChangedId)` for
+   every connected settings handler → null; `this._cancellable.cancel()`;
+   `this._client.destroy()`; destroy indicator (menu handler dies with the
+   menu). The comment-aware async-disable check (standard form):
+   `grep -nE 'async[[:space:]]+disable' extension/extension.js | grep -vE '^[0-9]+:[[:space:]]*//'` →
+   must print nothing.
+5. Every GLib source created must be paired: keep the source ids in
+   `this._*` fields and null them on removal (the audit grep is the
+   evidence — runtime source enumeration is not observable in Eval, S8).
+
+**Acceptance criteria:**
+
+- [ ] After enable, Eval shows `ind._pollInterval === 300` (with default
+      settings) and `ind._fetchCount >= 1`; `gsettings … set …
+      polling-interval 120` while enabled → Eval shows `_pollInterval === 120`
+      within one refresh (re-armed).
+- [ ] Timer fires: with `polling-interval 60`, waiting ~70 s in the harness
+      → `ind._fetchCount >= 2` and `_lastFetchAt` advanced past the enable
+      time. (One 60 s-interval live test only — politeness.)
+- [ ] Refresh-on-open throttle: Eval-verified both directions — open the
+      menu within 60 s of the last fetch → `_fetchCount` unchanged; set
+      `ind._lastFetchAt = Date.now() - 61000` via Eval, open the menu →
+      `_fetchCount` +1. Also: opening twice quickly never runs two requests
+      concurrently (`_inFlight` guard observable as `_fetchCount` +1 only).
+- [ ] Clean disable: after `disable()`, the S8-style leak sweep shows
+      `stateObj._indicator === null`; the source-pairing grep
+      (`timeout_add`/`source_remove`/`connect` inventory) shows every
+      created source/signal has a removal; enable→disable ×5 with the timer
+      armed leaves `GetExtensionErrors` `(@as [],)` after every toggle and
+      zero `JS ERROR` in the throwaway log; the comment-aware
+      `async disable` check prints nothing.
+
+**Verification (runnable):** headless harness, `/tmp/opencode/s6/`:
+
+```bash
+# inside throwaway session (polling-interval 60 for the firing test):
+./scripts/reload.sh
+# Eval handles after each step as in S4; the 70 s wait is plain `sleep 70` in the harness driver
+grep -nE 'timeout_add|source_remove|\.connect\(' extension/extension.js   # inventory: pair each
+grep -nE 'async[[:space:]]+disable' extension/extension.js | grep -vE '^[0-9]+:[[:space:]]*//' && echo 'FAIL' || echo SYNC-DISABLE-OK
+```
+
+**Dev loop:** headless fresh-process harness per JS edit; afterwards restore
+`polling-interval 300` (test hygiene).
+
+---
+
+### S7 — Packaging: `lib/` ships, zip audit passes
+
+**Target files:** `scripts/pack.sh` (only if the audit needs adjusting —
+expected: no code change, the S7-non-empty-gate flips on by itself)
+
+**Implementation notes:**
+
+1. Run `./scripts/pack.sh` — expect `lib/ shipped via --extra-source=lib`
+   and `OK: zip audit passed`. The whitelist already permits `lib/*` when
+   shipped (S7 finding C ratified). If the audit rejects `lib/*`, fix the
+   whitelist **minimally** and report; if the packer misbehaves, follow the
+   S7 decision-tree discipline (report, don't improvise).
+2. Verify zip contents: `unzip -Z1 dist/<uuid>.shell-extension.zip` shows
+   `lib/usage.js`, `lib/keys.js`, `lib/client.js` and nothing from
+   `tests/`, no editor droppings.
+3. Install smoke in the throwaway shell (fresh process = fresh discovery):
+   `gnome-extensions install --force --print-uuid <zip>` → enable → popup
+   renders live bars (auto-detect) → `GetExtensionErrors` `(@as [],)` →
+   clean disable. **Note:** this replaces the dev symlink with a real dir —
+   restore with `rm -rf <extdir>` + `./scripts/install-dev.sh` (S8 finding;
+   `install-dev.sh` deliberately refuses to clobber).
+4. Record (evidence only): plain `gnome-extensions pack extension/` now
+   produces a zip **without** `lib/` — accepted for M2 (README note for the
+   planner).
+
+**Acceptance criteria:**
+
+- [ ] `./scripts/pack.sh` exits 0 with `lib/ shipped` and the audit passing.
+- [ ] The `dist/` zip contains exactly the 5 required entries plus
+      `lib/*.js` (3 files) and optional `schemas/gschemas.compiled` —
+      nothing unexpected (audit green).
+- [ ] The zip installs + enables + shows live bars + disables cleanly in the
+      throwaway shell; dev symlink restored afterwards (`RESTORE-OK`).
+
+**Verification (runnable):**
+
+```bash
+cd /home/god/github.com/malyshevio/gnome-shell-opencode-indicator
+./scripts/pack.sh
+unzip -Z1 dist/opencode-limits@malyshevio.github.io.shell-extension.zip
+# install smoke inside the throwaway session (Context dev loop), then:
+ls -l ~/.local/share/gnome-shell/extensions/opencode-limits@malyshevio.github.io  # symlink again
+```
+
+**Dev loop:** `pack.sh` runs directly; the smoke runs in the headless
+harness. No extension JS changes expected.
+
+---
+
+### S8 — M2 acceptance sweep + log hygiene + torture
+
+**Target files:** none (verification + this file's checkboxes; the coder
+reports results, the planner records the verdict)
+
+**Implementation notes:**
+
+1. Walk the ROADMAP M2 acceptance paragraph bullet by bullet with fresh
+   evidence (one throwaway harness run consolidating everything):
+   - **(a) "with a valid key, all three bars match the Console values"** —
+     fresh run: reference `fetchUsage` (in-memory `auth.json` key) → record
+     the three percents/statuses/resetsAt (usage numbers are not secrets) →
+     enable with `api-key ''` + auto-detect on → Eval the popup (fills,
+     suffixes, countdowns, status classes) → assert per bar:
+     `fill width === fillWidthStyle((100 - percent)/100)`, suffix
+     `=== (100 - percent) + '% left'`, countdown matches
+     `formatCountdown(resetsAt)`; status class `ok`/`limited` matches.
+     (The Console shows the same `/usage` numbers — research UX mapping.)
+   - **(b) "expired key shows a clear key expired/invalid state"** — two
+     evidences: (i) live end-to-end with `api-key` = `dummy-invalid-key-m2`
+     → popup shows `Key expired or invalid` (screenshot + Eval `_state`); (ii)
+     in-memory probe of the legacy `account.json` key through
+     `UsageClient.fetchUsage` → `auth-expired` with `errorCode
+     api_key_expired` (status + code only in the transcript), matching the
+     legacy hint variant rendering (`_renderError('auth-expired',
+     'account-json')`).
+   - **(c) "journalctl shows no key material"** — the redaction-safe python
+     count (patterns built in memory from `auth.json`, `account.json`,
+     `service.json` values) over `journalctl --since '<sprint window>'` for
+     `/usr/bin/gnome-shell` + `/usr/bin/gjs` **and** over all harness
+     transcripts/logs → must be **0** everywhere; plus
+     `grep -c dummy-invalid-key-m2` = 0 in journal outside `gsettings-raw:`
+     echoes; plus zero `JS ERROR` mentioning the extension.
+   - **(d) "polling stops cleanly on disable (no orphan sources)"** —
+     enable→disable ×5 with the timer armed; after every disable: leak sweep
+     (`stateObj._indicator === null`, no `opencode-limits*` actors on the
+     stage), `GetExtensionErrors` `(@as [],)`; source/signal inventory grep
+     pairs every `timeout_add`/`connect` with a removal in `disable()`;
+     fetch counter frozen (no fetch after disable: the throwaway shell log
+     gains no request-related lines after the final disable); zero
+     `JS ERROR`.
+2. Test-data reset: `api-key ''`, `key-auto-detect true`,
+   `polling-interval 300` (gsettings + `dconf read` empty/true/300), dev
+   symlink intact, repo tree clean (harness scripts stay in
+   `/tmp/opencode/s8/`).
+3. Paste the four-bullet evidence table into "Coder feedback" for the
+   planner's verdict (S8-of-sprint-001 format).
+
+**Acceptance criteria:**
+
+- [ ] All four ROADMAP M2 acceptance bullets have recorded passing evidence
+      in one table.
+- [ ] 5× timer-armed toggle: no leftovers, no errors, no orphan sources
+      (per note 1(d)).
+- [ ] Redaction-safe key-leak counts are 0 across journal + harness logs for
+      the whole sprint window; `dummy-invalid-key-m2` count 0 in journal.
+- [ ] Test values reset; checkboxes S1–S8 all marked (or blockers listed).
+
+**Verification (runnable):** the commands in notes 1–2 (each sub-check has
+its runnable form from S4–S6); final summary pasted into "Coder feedback".
+
+---
+
+## Dev loop (per task)
+
+| Task | Files touched | Reload path |
+|---|---|---|
+| S1 | `lib/usage.js`, `tests/` | `gjs -m tests/usage-test.js` — no shell at all |
+| S2 | `lib/keys.js`, `tests/` | `gjs -m tests/keys-test.js` — no shell at all |
+| S3 | `lib/client.js`, `tests/` | `gjs -m tests/client-live-test.js` — no shell (live one-shot calls) |
+| S4 | `extension.js` (+ uses lib) | **Headless fresh-process harness per JS edit** (ESM cache: new shell process reads `extension.js` + `lib/`) |
+| S5 | `extension.js`, `stylesheet.css`, schema | JS → harness per edit; schema → `install-dev.sh` recompile first; pure-CSS tweaks → `./scripts/reload.sh` |
+| S6 | `extension.js` | Harness per JS edit; the 70 s timer test is one harness run |
+| S7 | `scripts/pack.sh` (maybe) | Run `pack.sh` directly; zip smoke inside the harness |
+| S8 | — | Mixed: one consolidating harness run + read-only `journalctl` queries |
+
+Log watching throughout (real session, read-only):
+`journalctl -f -o cat /usr/bin/gnome-shell | grep -E 'opencode|JS ERROR'`
+(plus `… /usr/bin/gjs` for prefs noise).
+
+## Risks / open questions
+
+1. **`key-auto-detect` schema key is a scope deviation (S5)** — needed to
+   test the `none` state without touching read-only key files. Ratify or
+   propose an alternative; the coder flags it and proceeds (S1 precedent for
+   small deviations).
+2. **Service-source path correction** — the code uses
+   `~/.local/state/opencode/service.json` (machine-verified) while
+   `docs/research/opencode-api.md` still says `~/.config/opencode/service.json`.
+   Research docs are planner-owned: the planner must merge the "Machine
+   facts" section into the research doc. Until then the code + this plan are
+   the source of truth for the path. If a future OpenCode version moves the
+   state file again, `resolveKey` falls through gracefully (source `none` /
+   `account-json`) — degradation, not breakage.
+3. **Live 403 EntitlementError is unreachable here** (CF 1010 masks
+   non-Go keys; no valid non-Go `oc_sk_` key available). The `entitlement`
+   state is covered by the research-documented body fixture + the
+   `_renderError` seam; a real 403 remains a manual check if the user ever
+   has a non-Go key. Do **not** classify CF 1010 as entitlement.
+4. **Rolling-window drift** during the S4/S8 live comparison (the 5-hour
+   `percent` can change between the reference fetch and the popup read):
+   retry-once rule; if it still mismatches, record both values and report —
+   do not fudge the comparison.
+5. **UA/Cloudflare fragility** — if Cloudflare starts blocking our explicit
+   UA (or libsoup TLS fingerprint), live tests fail with
+   `error code: 1010` bodies. Mitigation: the classifier maps them to
+   `http-error` (visible state, no crash); trying alternative UAs is a
+   planner/orchestrator decision (never silently rotate UAs).
+6. **Async completion after `disable()`** — every `await` continuation must
+   re-check `this._indicator` before touching actors and swallow
+   `cancelled` errors; a stray update after destroy is the classic crash.
+   The S6/S8 torture is the detector.
+7. **Timer test duration vs politeness** — the 70 s firing test is the only
+   sub-5-minute-interval live polling in the sprint; total live request
+   budget stays under ~25 one-shots. If the budget is at risk, cut the S4
+   reference fetch (S8's covers acceptance (a)) and note it.
+8. **`resetsAt` semantics before the rolling window starts** (research open
+   question) — treated uniformly as a countdown; if the value looks like
+   "+5 h from first fetch", M4 may relabel it ("window not started").
+9. **EGO minimalism** — `lib/` code must stay small, commented only with
+   "why", no prompt artifacts; every line must be justifiable (M5 review).
+10. **`tests/` must never ship** — pack root is `extension/`; the S7 audit
+    guards this. Fixtures contain dummy keys only.
+11. **Style knobs deferred to M4** (from S5 findings B/C): bar height floor,
+    `-st-accent-color` theming, backoff on 429/5xx, tooltips. Do not pull
+    them into M2 tasks.
+
+## Coder feedback / blockers (coder fills during execution)
+
+- S1: done. Created `extension/lib/usage.js` (pure ESM, zero introspection
+  imports, zero output) with `parseUsage`, `remainingPercent`,
+  `formatCountdown`, `classifyResponse`, `classifyTransportError`,
+  `statusHint` (+ `fillWidthStyle`, see note a) and `tests/usage-test.js`
+  (44 assertions, fixtures synthetic and key-free). **Verification:**
+  (1) `gjs -m tests/usage-test.js` → exit 0, `ALL PASS`; 44 `PASS <name>`
+  lines cover the 6 countdown cases (fixed clock `2026-12-10T12:00:00Z` incl.
+  missing/unparseable → `unknown`), the 5 `remainingPercent` cases (clamps
+  150→0, −5→100), `parseUsage` on the exact research 200 sample (percents
+  30/100/50, statuses `ok`/`rate-limited`/`ok`) + 4 throw cases (missing
+  `usage`, missing window, non-numeric `percent`, invalid JSON), one kind per
+  classify mapping-table row incl. the `classifyTransportError` rows
+  (`network-error`, `cancelled`), all 9 status-hint strings from the state
+  table (legacy `account-json` variant with em dash, both `network-error`
+  variants), and `fillWidthStyle`'s `width: 7em`-style strings. Failure path
+  spot-checked: an uncaught throw exits 1.
+  (2) Purity grep `grep -nE "gi://|console\.|\.log\("` over `usage.js` → no
+  hits (an early draft tripped it via a comment literally spelling `gi://` —
+  reworded; the grep is byte-literal over comments too). Error messages never
+  echo body content.
+  (3) Import smoke: `/tmp/opencode/s1/import-smoke.js` under bare `gjs -m`
+  imports the module standalone → `IMPORT-SMOKE-OK exports=7` + one
+  behavioral probe per export family (gjs ESM needs `file://` URLs for
+  absolute imports). **Notes for the planner (nothing blocking):**
+  (a) `fillWidthStyle` is an extra export beyond the plan's S1 export list
+  (included per the orchestrator's shared-seam brief for S4/S8): byte-identical
+  to M1's helper in `extension.js` (trailing `.0` trimmed → `width: 7em`).
+  `extension.js` untouched; S4 may import it and drop the local copy — drop
+  the export if unwanted, nothing depends on it yet.
+  (b) The "exact research 401 body" fixture is the research doc's elided
+  string verbatim (`…"code":"api_key_expired",...}}`), which is not strict
+  JSON: used as-is and asserted for kind `auth-expired` only. `errorCode` is
+  kept only when the body parses and `error.code` is a string (asserted on a
+  complete 401-body fixture → `api_key_expired`) — matches "keep errorCode if
+  error.code readable".
+  (c) `statusHint` returns the hint string only (plan wording: "the exact hint
+  strings"); the state table's primary labels are not exported — S5 will need
+  them somewhere (local map in `extension.js`, or a follow-up export if the
+  planner prefers).
+  (d) `classifyTransportError(e, cancelled)` takes the explicit boolean
+  (plan's "decide simply"); `e` rides along for signature symmetry only.
+  (e) `formatCountdown` drops zero components outside the tabulated cases
+  (`2d`, `2h` for 2d 0h / 2h 0m) — deterministic, flagged for the verdict.
+- S2: _pending_
+- S3: _pending_
+- S4: _pending_
+- S5: _pending_
+- S6: _pending_
+- S7: _pending_
+- S8: _pending_
