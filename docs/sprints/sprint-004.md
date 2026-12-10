@@ -486,16 +486,16 @@ proofs; the visual hover is S11's manual line.
 
 **Acceptance criteria:**
 
-- [ ] Harness: rendering the longest hint (`Legacy OpenCode login key
+- [x] Harness: rendering the longest hint (`Legacy OpenCode login key
       expired — create a new key`) gives `hint.y > primary.y` (Eval
       `get_transformed_position()`), the hint occupies ≤ 2 line boxes, and
       the **menu width equals** the width measured with the short hint
       (`Set an API key in Preferences`) — the cap dominates both (binary
       width equality within 2 px).
-- [ ] All eight sprint-002 S5 seam rows re-rendered through the seam with
+- [x] All eight sprint-002 S5 seam rows re-rendered through the seam with
       identical label/hint texts (string equality) — the status-row contract
       is unchanged; only geometry moved.
-- [ ] `itemCount` accounting updated in the harness (status now 2 rows);
+- [x] `itemCount` accounting updated in the harness (status now 2 rows);
       after `disable()` no actors remain.
 
 **Verification (runnable):** harness `/tmp/opencode/m4-s5/` (S2 shape; the
@@ -1387,6 +1387,150 @@ run `full-run.log` / `s4-output.log`; 118 PASS / 0 FAIL; isolated
    `pack.log`, `s4-inventory.txt`, `s4-wiring.txt`, `s4-anim-lines.txt`,
    `s4-00…s4-12` snapshots, `s4-tort-{1..5}-{en,dis}.json`, `s4-errors-*.txt`.
    Scripts stay in `/tmp` (never in `scripts/`).
+
+### S5 — Status-row reflow (hint below primary, wrapped) (2026-12-10)
+
+**Status: done, with one measured deviation from the plan's numeric cap (see
+"Deviation" below — flag for ratification).** Two files touched, nothing else:
+`extension/extension.js` (status area = two stacked menu rows; hint wraps) and
+`extension/stylesheet.css` (hint cap + hint-row padding). No string, schema,
+prefs, `lib/` or `tests/` changes. Zero live `opencode.ai` traffic: one loopback
+`/usage` GET in the whole run (`UREQ=1`).
+
+**What landed**
+
+1. `_ensureStatusRow()` now builds **two sibling menu items** instead of one
+   row with two side-by-side labels: the primary row (`PopupBaseMenuItem
+   {reactive: false}`, class `opencode-limits-status-row`, label
+   `opencode-limits-status-row-error`) at menu index 0 and the hint row (same
+   class of item, new row class `opencode-limits-status-row-hint-row`, label
+   `opencode-limits-status-row-hint`) at index 1. Two menu items — not a
+   vertical `St.BoxLayout` — because St dropped `vertical` in 51 and the menu
+   stacks rows for free: **no version gate needed** (decision 6's preferred
+   pattern). Both rows are still created lazily on the first error and reused.
+2. Hint label: `hint.clutter_text.line_wrap = true`, `x_expand: true`,
+   `x_align: START`. The width cap ships as CSS `max-width: 18em` on
+   `.opencode-limits-status-row-hint` — the plan's **preferred CSS route**
+   (probe answered "parses and is honored", so the `width:` inline fallback was
+   not needed).
+3. Visibility stays paired with the M2 semantics: `_renderUsage` hides both
+   rows; `_renderError` shows the primary row and sets the hint row visible iff
+   the hint string is non-empty (so `entitlement`/`bad-payload`, whose hint is
+   `''`, keep exactly the M2 behaviour and no blank menu item appears).
+4. Every string, the keep-or-zero rule and `_statusRow` / `_statusPrimary` /
+   `_statusHint` debug handles are unchanged; `_statusHintRow` was added to the
+   handles (extension field + indicator mirror). `disable()` nulls it with the
+   other row fields; the actors die with the indicator (no new signals, no new
+   sources — inventory still 7 connects / 7 disconnects).
+5. `itemCount` for a rendered error is now **6** (primary row, hint row, three
+   bars, Preferences) instead of 5. Bars keep indexes 2–4 and Preferences 5;
+   the two status rows are indexes 0/1 in every state (`statusIsFirst` and the
+   new `hintRowSecond` both true).
+
+**Deviation: the cap is 18em, not the plan's 28em (measured, not aesthetic).**
+The plan's 28em does not satisfy the plan's own acceptance criterion on this
+theme: 1em = 12 px in the popup, so 28em = 336 px, while the popup's natural
+width in a zeroed-bars error state is **233 px**. With 28em the legacy hint
+measured 310 px natural (one line, no wrap) and the menu went **233 → 324 px**
+(+91 px, the sprint-002 symptom again) and the cached variant **364 px**. With
+`18em` = 216 px: the legacy hint wraps to 2 lines and the menu stays at 233 px
+(short-hint state 233 px, delta **0.00 px**). The 19.4em threshold is
+font-relative (the bar track is 10em too), so em remains the right unit.
+Rationale kept in the CSS comment. If the planner prefers the literal 28em
+value, the width-equality criterion must be relaxed instead — the two cannot
+both hold on the stock 51 theme.
+
+**Verification (headless fresh-process harness `/tmp/opencode/m4-s5/`, final
+run `run-final.log` (outer) / `s5-output.log` (inner): 156 PASS / 0 FAIL; A9
+wrapper — isolated `DCONF_PROFILE` set outside `dbus-run-session`, real dconf
+`enabled-extensions` + extension keys snapshotted and restored
+(`UNCHANGED`)):**
+
+1. Static: `node --check` OK (`extension.js`, `prefs.js`), `glib-compile-schemas
+   --strict` OK, comment-aware async-disable grep empty (`SYNC-DISABLE-OK`),
+   inventory `connects=7 disconnects=7` (unchanged from S4), logging inventory
+   still the two uuid lifecycle lines, `lib/usage.js` still pure,
+   `PORTABLE-OK` (no `vertical:` / theme-colour functions outside comments).
+2. **Stacked geometry, long hint (auth-expired/account-json):**
+   `primary.get_transformed_position().y = 44`, hint `y = 66` (primary height
+   17, 5 px gap) → `hintBelowPrimary = true`; hint label **216 × 34 px = 2 line
+   boxes** (`height / one-line-height = 2.00`); menu box width **233 px =
+   the `none` state's 233 px** (`delta 0.00 px ≤ 2`). Start alignment holds:
+   `primaryX = hintX = 1688` in both the short-hint and the wrapped state
+   (no centering artifact from the row layout).
+3. **Wrap at the cap:** a synthetic over-cap hint (180 chars, harness-only —
+   *not* a product string) lays out at `naturalWidth 216 = capPx 216` and
+   **68 px = 4 line boxes**, popup still 233 px. The real legacy hint (310 px
+   unwrapped) is the wrapped case above.
+4. **String regression, all eight sprint-002 S5 rows** re-rendered through the
+   seam and compared byte-for-byte, including `itemCount 6`, indexes 0/1,
+   zeroed bars (`width: 0em`, `–`, `–`), and the em dash in
+   `Legacy OpenCode login key expired — create a new key`:
+   `ALL PASS seam states (8 error rows + 2 restores, 0 failures)`
+   (`s5-seam-assert.log`). The keep-or-zero pair is intact: the cached
+   `Network error` / `Showing last data` render carries bars/suffixes/
+   countdowns identical to the previous ok render (`364 px` = the ok render's
+   `364 px`).
+5. **Short hint (`none`) still renders both rows** (plan: both rows appear):
+   `No API key configured` (index 0) + `Set an API key in Preferences` (index
+   1), both visible, hint below primary — no primary-only state.
+6. **Teardown ×5** with the long-hint rows visible and the popup open: every
+   post-disable snapshot has `indicatorPresent=false`, actor sweep `[]`
+   (no `opencode-limits-*` actor anywhere), `timerId`/all settings, menu and
+   hover ids `null`, `client/settings/cancellable=null`,
+   `GetExtensionErrors` `(@as [],)` each iteration; `TORTURE-FAIL-DELTA=0`;
+   `JS ERROR` count 0; no CSS-parse/St-warning lines (`max-width`,
+   `status-row` names grep the shell log 0 times).
+7. **Regression:** `usage`, `keys`, `oauth`, `oauth-manager`, `signin`,
+   `prefs-account` → `ALL PASS` (6/6); `./scripts/pack.sh` → `OK: zip audit
+   passed`; redaction-safe scan `LEAKCOUNT patterns=4 hits=0`; dummy literal
+   0 in the shell log and 0 in the journal since run start; 0 `opencode.ai`
+   strings in the shell log.
+8. CSS probe (`s5-css-probe.log`): `STYLESHEET-PARSE-OK` and
+   `HINT-RULE-PARSE-OK` from a bare-gjs `St.Theme.load_stylesheet`. The probe
+   also shows `load_stylesheet` **silently ignores unknown properties**
+   (bogus-property control prints OK, no warning), so the authoritative
+   `max-width` evidence is the runtime measurement:
+   `hint.get_theme_node().get_length('max-width') = 216 px` and an over-cap
+   string's preferred width capped to exactly that value.
+9. Visual evidence (popup open, same session, zeroed bars):
+   `s5-popup-long-hint.png` / `s5-crop-long.png` (two stacked rows, hint
+   wrapped on 2 lines, popup as wide as the bars) and
+   `s5-popup-short-hint.png` / `s5-crop-short.png` (same popup width).
+
+**Notes for the following tasks / planner**
+
+1. **For S10:** `max-width` is a long-standing St CSS property (GNOME Shell's
+   own stock stylesheet uses `max-width: 27.25em`/`28em`), verified parse +
+   honor on 51 → **no version gate**. `clutter_text.line_wrap`,
+   `ActorAlign.START` and two sibling `PopupBaseMenuItem`s are 45-safe; the
+   `vertical` construct is not used at all.
+2. **For S6:** the hint row adds one more menu item (index 1); the bar rows keep
+   indexes 2–4, so S6's geometry work needs no index change. The hint-row
+   padding is `0 0 0.4em 0` against the primary row's `0.4em 0` (measured pair
+   gap 5 px) — if S6 adjusts menu-item padding globally, keep them consistent.
+3. **For S11 line 4:** the LG render of the legacy-account hint row will show
+   the two stacked rows; the side-by-side screenshot pair already exists
+   (`s5-crop-{long,short}.png`) as the harness-side preview.
+4. **`_renderUsage` seam still takes only the model** (unchanged M2 seam), so a
+   seam-driven restore reports source `none`; the seam table asserts that.
+5. **`CHANGELOG.md` has no M4 entries yet** (`## [Unreleased]` → "nothing
+   yet") — S2/S3/S4/S5 are all user-visible. `CHANGELOG.md` is not in the
+   coder's write set, so this is a planner/S12 item.
+6. Harness evidence: `/tmp/opencode/m4-s5/` — `run-final.log`, `s5-output.log`
+   (156 PASS), `s5-results.txt`, `s5-seam-assert.log`, `s5-leakcheck.log`,
+   `s5-css-probe.log`, `pack.log`, `s5-inventory.txt`, `s5-wiring.txt`,
+   `s5-css.txt`, `s5-00…s5-16` snapshots, `s5-tort-{1..5}-{en,dis}.json`,
+   `s5-errors-*.txt`, the two popup screenshots + crops. Scripts stay in
+   `/tmp` (never in `scripts/`).
+
+**Manual checks for the human (real session, after the S11 re-login):** open
+the popup in the `none` state (both rows visible), then trigger a long hint
+(LG `_renderError('auth-expired','account-json')` or the live expired-key
+state) and confirm the hint wraps under the primary and the popup does not
+widen; hover the panel icon with the popup closed to confirm the tooltip still
+repeats the primary label. Harness cannot click the panel, so these click-level
+checks stay manual.
 
 
 

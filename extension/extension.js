@@ -209,6 +209,7 @@ export default class OpenCodeLimitsExtension extends Extension {
         this._fetchCount = 0;
         this._state = {kind: 'loading', source: 'none'};
         this._statusRow = null;
+        this._statusHintRow = null;
         this._statusPrimary = null;
         this._statusHint = null;
         this._pollInterval = 0;
@@ -401,6 +402,7 @@ export default class OpenCodeLimitsExtension extends Extension {
         this._fetchCount = 0;
         this._state = {kind: 'loading', source: 'none'};
         this._statusRow = null;
+        this._statusHintRow = null;
         this._statusPrimary = null;
         this._statusHint = null;
 
@@ -745,6 +747,8 @@ export default class OpenCodeLimitsExtension extends Extension {
 
         if (this._statusRow)
             this._statusRow.visible = false;
+        if (this._statusHintRow)
+            this._statusHintRow.visible = false;
 
         // The panel icon reflects the tightest window (sprint-004 S3): its
         // level keys on consumption only, so this is identical in both display
@@ -773,10 +777,10 @@ export default class OpenCodeLimitsExtension extends Extension {
         this._icon.set_style_class_name(classes.join(' '));
     }
 
-    // Error states: show the status row (primary label + hint) above the bars
-    // and keep-or-zero the bar data. Bars are kept only when a previous fetch
-    // succeeded (countdown keeps rendering); otherwise they are zeroed. The
-    // two are never mixed.
+    // Error states: show the status rows (primary label, then the hint on its
+    // own row below) above the bars and keep-or-zero the bar data. Bars are
+    // kept only when a previous fetch succeeded (countdown keeps rendering);
+    // otherwise they are zeroed. The two are never mixed.
     _renderError(kind, source = 'none', httpStatus) {
         if (!this._indicator)
             return;
@@ -810,13 +814,20 @@ export default class OpenCodeLimitsExtension extends Extension {
         this._statusHint.set_text(hint);
         this._statusHint.visible = hint !== '';
         row.visible = true;
+        // The hint has its own stacked row (sprint-004 S5): an empty hint
+        // hides the row instead of leaving a blank menu item behind.
+        if (this._statusHintRow)
+            this._statusHintRow.visible = hint !== '';
 
         this._state = {kind, source};
         this._syncDebug();
     }
 
-    // The status row is created on first use and reused; it sits at position 0
-    // so it renders above the three bar rows.
+    // The status area is two stacked menu rows, created on first use and
+    // reused: the primary row at index 0 and the hint row right below it. They
+    // sit above the three bar rows. Two sibling menu items — not a vertical
+    // St.BoxLayout — because St dropped the `vertical` construct in 51 and the
+    // menu stacks rows for free (no version gate needed).
     _ensureStatusRow() {
         if (this._statusRow)
             return this._statusRow;
@@ -827,18 +838,30 @@ export default class OpenCodeLimitsExtension extends Extension {
             text: '',
             style_class: 'opencode-limits-status-row-error',
         });
+        row.add_child(primary);
+        this._indicator.menu.addMenuItem(row, 0);
+
+        // The hint gets its own row so it can never push the primary label
+        // sideways. It wraps at the class's width cap instead of widening the
+        // popup (sprint-002 S5 note c: the side-by-side row did widen it).
+        const hintRow = new PopupMenu.PopupBaseMenuItem({reactive: false});
+        hintRow.add_style_class_name('opencode-limits-status-row-hint-row');
         const hint = new St.Label({
             text: '',
             style_class: 'opencode-limits-status-row-hint',
+            x_expand: true,
+            x_align: Clutter.ActorAlign.START,
         });
-        row.add_child(primary);
-        row.add_child(hint);
-        this._indicator.menu.addMenuItem(row, 0);
+        hint.clutter_text.line_wrap = true;
+        hintRow.add_child(hint);
+        this._indicator.menu.addMenuItem(hintRow, 1);
 
         this._statusRow = row;
+        this._statusHintRow = hintRow;
         this._statusPrimary = primary;
         this._statusHint = hint;
         this._indicator._statusRow = row;
+        this._indicator._statusHintRow = hintRow;
         this._indicator._statusPrimary = primary;
         this._indicator._statusHint = hint;
         return row;

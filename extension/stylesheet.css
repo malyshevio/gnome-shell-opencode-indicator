@@ -67,11 +67,19 @@
     padding: 4px 8px;
 }
 
-/* Error-state status row above the usage bars. The row itself only adds a
- * little vertical padding; the primary label carries the error color and the
- * hint stays dimmed. Hex/rgba literals only (see S5 finding C). */
+/* Error-state status area above the usage bars: two stacked menu rows
+ * (sprint-004 S5) — the primary row and the hint row. The primary label
+ * carries the error color and the hint stays dimmed. The hint wraps at a width
+ * cap instead of widening the popup; the cap is in em so it scales with the
+ * shell font. Hex/rgba literals only (see S5 finding C). */
 .opencode-limits-status-row {
     padding: 0.4em 0;
+}
+
+/* The hint row sits directly under the primary row: no top padding, so the
+ * pair reads as one block. */
+.opencode-limits-status-row-hint-row {
+    padding: 0 0 0.4em 0;
 }
 
 .opencode-limits-status-row-error {
@@ -80,4 +88,10 @@
 
 .opencode-limits-status-row-hint {
     color: rgba(128, 128, 128, 1);
+    /* Width cap: the hint wraps here instead of widening the popup. Measured
+     * on this theme (sprint-004 S5): 1em = 12 px, the popup's natural width in
+     * a zeroed-bars state is 233 px (19.4em), so the cap must stay under that.
+     * 18em (216 px) leaves a margin; 28em (336 px) widened the popup by 91 px.
+     * em keeps the cap locked to the shell font. */
+    max-width: 18em;
 }
