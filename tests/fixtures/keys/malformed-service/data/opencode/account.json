@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "accounts": {
+    "acc-orr": {
+      "id": "acc-orr",
+      "serviceID": "openrouter",
+      "description": "fixture distractor account",
+      "credential": { "type": "key", "key": "fixture-key-orr-account" }
+    },
+    "acc-go": {
+      "id": "acc-go",
+      "serviceID": "opencode-go",
+      "description": "fixture legacy go account",
+      "credential": { "type": "key", "key": "fixture-key-account" }
+    }
+  },
+  "active": { "openrouter": "acc-orr", "opencode-go": "acc-go" }
+}

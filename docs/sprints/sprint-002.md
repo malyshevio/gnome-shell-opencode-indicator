@@ -476,12 +476,12 @@ grep -nE "gi://|console\.|\.log\(" extension/lib/usage.js && echo 'FAIL: impure'
 
 **Acceptance criteria:**
 
-- [ ] `gjs -m tests/keys-test.js` exits 0, `ALL PASS`, covering every bullet
+- [x] `gjs -m tests/keys-test.js` exits 0, `ALL PASS`, covering every bullet
       in note 4.
-- [ ] Live spot-check passes: `source` is `auth-json` on the dev machine and
+- [x] Live spot-check passes: `source` is `auth-json` on the dev machine and
       the captured output contains no key substring (redaction-safe count
       check → 0).
-- [ ] `grep` of `keys.js` + test output shows no logging of `key`,
+- [x] `grep` of `keys.js` + test output shows no logging of `key`,
       `password`, or file contents (no `console`/`.log(` in `keys.js`).
 
 **Verification (runnable):**
@@ -1013,7 +1013,88 @@ Log watching throughout (real session, read-only):
   (plan's "decide simply"); `e` rides along for signature symmetry only.
   (e) `formatCountdown` drops zero components outside the tabulated cases
   (`2d`, `2h` for 2d 0h / 2h 0m) — deterministic, flagged for the verdict.
-- S2: _pending_
+- S2: done. Created `extension/lib/keys.js` (ESM, **zero introspection
+  imports** — even purer than the plan's minimum: the file/HTTP IO is behind
+  injectable seams `readFile(path) -> string|null` and `fetchJson(url,
+  {headers, timeoutMs, cancellable}) -> {status, bodyText}`, so the module runs
+  under bare `gjs -m` exactly like `usage.js`; the extension passes a
+  GLib-backed `readFile` and `UsageClient.fetchJson` in S4) exporting
+  `resolveKey({getSettingsValue, getAutoDetect, dataDir, stateDir, fetchJson,
+  timeoutMs, readFile, cancellable})` and `SOURCES` (frozen tag constants) +
+  `tests/keys-test.js` (40 assertions) + `tests/fixtures/keys/` (13 fixture
+  trees, dummy keys only). **Chain:** settings → `auth.json`
+  (`.["opencode-go"].key`) → local service (`stateDir/opencode/service.json`,
+  Basic `base64('opencode:'+password)`, first
+  `integrationID==='opencode-go' && active===true && value.type==='key'`
+  match) → legacy `account.json` (`accounts[active["opencode-go"]].credential.key`,
+  source tag `account-json` = the legacy flag `statusHint` keys off — asserted
+  in-test via the em-dash hint string) → `none`. **Verification:**
+  (1) `gjs -m tests/keys-test.js` → exit 0, `ALL PASS`, 40 `PASS` lines
+  covering every note-4 bullet: 5-step priority chain (settings wins with the
+  chain provably untouched — 0 file reads / 0 fetches; auth-json; service;
+  account-json; missing-files `none`); `key-auto-detect=false` (only
+  settings/none possible, chain skipped entirely — 0 reads/fetches) incl. the
+  defensive ON default when the getter throws or returns undefined (S5 note
+  below); the 5-entry live-shape service fixture (two `cloud_ru` duplicate
+  integrationID w/ different `active`, `opencode` oauth entry with empty key,
+  `openrouter`, one `opencode-go`) selects the `opencode-go` active key, with
+  the Basic header checked against a precomputed fixture constant (value never
+  printed) and the URL normalized (`…:43123/` → `…:43123/api/credential`);
+  `opencode-go` inactive / empty-key / non-200 / transport-throw / non-JSON
+  body / `data`-not-array all fall through to `account-json`; legacy fallback
+  resolves `accounts[active["opencode-go"]]` and a dangling active pointer
+  falls through to `none`; malformed JSON in each of the three files falls
+  through with no throw; wrong-type and empty key strings skip their source;
+  missing `readFile`/`fetchJson` injections throw (programming errors, not
+  environment state). (2) Live spot-check `gjs -m tests/keys-test.js --live`
+  → `source=auth-json keylen=51` + `ALL PASS`, exit 0 (exactly the plan's
+  note-5 expectation); scratch-script variant
+  `/tmp/opencode/s2/live-smoke.js` (outside the repo, `file://` import per S1
+  feedback) → same `source=auth-json keylen=51`, `SMOKE-OK`. Neither prints
+  the key. (3) Redaction-safe leak check (python, patterns built in memory
+  from real `auth.json`/`account.json`/`service.json` values incl. the base64
+  Basic credential, counts only) over the captured fixture/live/scratch
+  outputs → 0 hits everywhere (7 patterns). (4)
+  `grep -nE "console\.|\.log\("` over `keys.js` → no hits (`NO-LOG-OK`;
+  S1-style purity grep incl. `gi://` → `PURE-OK`); S1 regression
+  `gjs -m tests/usage-test.js` → `ALL PASS` (note: gjs `console.log` writes
+  to **stderr** — harmless, but stream-redirect greps must include `2>&1`).
+  **Notes for the planner (nothing blocking):**
+  (a) `readFile`/`cancellable`/`SOURCES` are additions to the plan's
+  signature. The plan says "a `gi://`-free module is preferred; if Gio file
+  reads are used… keep it testable via injected paths" — I took the pure
+  route: `readFile` is the small injectable IO seam (the extension wires a
+  GLib-backed reader in S4, ~5 lines), so `keys.js` itself has no `gi://`
+  imports at all and the fixture test needs no fixture-dir Gio plumbing
+  beyond the reader. `timeoutMs` defaults to 2000 (the plan's "~2 s").
+  (b) `key-auto-detect` defensive read, S5-relevant: `getAutoDetect()` that
+  **throws or returns non-boolean** is treated as ON (`!== false` gate). When
+  S5 adds the schema key, the getter can become a plain
+  `get_boolean('key-auto-detect')`; until then the extension should pass a
+  getter that returns `true` when the schema lacks the key. Note the shape
+  matters: GLib's `get_boolean` on a missing key returns `false` — which
+  would silently disable auto-detect — so the S4/S5 wrapper must check key
+  existence (`settings.settings_schema.has_key('key-auto-detect')`) or
+  hardcode `true`, not blindly call `get_boolean`.
+  (c) Extra hardening beyond the plan: the service `url` must be a loopback
+  `http(s)://127.0.0.1|localhost|[::1](:port)?` URL before any request is
+  made (the Basic credential must never leave the machine — a corrupted
+  `service.json` could otherwise point the fetch at an external host).
+  Covered by `service-nonloopback-refused`/`-no-request` fixtures. Non-loopback
+  or unparseable URLs fall through silently.
+  (d) Fixture tests never print key values either: assertions report
+  `source=…, keylen=N` only (passwords/headers/values withheld even on
+  failure — `FAIL … expected source=X keylen=N`). Fixture keys are dummies
+  (`fixture-key-*`) but still never echoed. `tests/fixtures/keys/` holds 13
+  tiny trees (`full`, `no-auth`, `only-account`, `missing` [synthetic
+  nonexistent], `malformed-{auth,service,account}`, `empty-key-auth`,
+  `wrong-type-auth`, `account-dangling`, `service-nonloopback`, plus the
+  shared valid files); nothing there can end up in the pack (pack root is
+  `extension/`).
+  (e) In the service-response scan, a matching `opencode-go` entry with an
+  empty key is skipped and the scan continues to later entries before falling
+  through to the next source (arguably stricter than "first match wins" —
+  safe either way, flagged for the verdict).
 - S3: _pending_
 - S4: _pending_
 - S5: _pending_

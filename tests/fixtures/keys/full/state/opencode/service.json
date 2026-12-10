@@ -1,0 +1,7 @@
+{
+  "id": "fixture-service",
+  "version": "fixture",
+  "url": "http://127.0.0.1:43123/",
+  "pid": 1,
+  "password": "fixture-service-password"
+}

@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "accounts": {
+    "acc-go": {
+      "id": "acc-go",
+      "serviceID": "opencode-go",
+      "description": "fixture account not referenced by active",
+      "credential": { "type": "key", "key": "fixture-key-account" }
+    }
+  },
+  "active": { "opencode-go": "acc-missing" }
+}
