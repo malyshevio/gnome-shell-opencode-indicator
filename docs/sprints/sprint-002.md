@@ -548,13 +548,13 @@ appear in test output; real values never may.
 
 **Acceptance criteria:**
 
-- [ ] `gjs -m tests/client-live-test.js` exits 0 printing all five results
+- [x] `gjs -m tests/client-live-test.js` exits 0 printing all five results
       (`ok` with 3 percents, `auth-expired code=api_key_expired`,
       `network-error`, `cancelled`, and the UA presence check).
-- [ ] `client.js` contains no logging of the Authorization/Basic header, key,
+- [x] `client.js` contains no logging of the Authorization/Basic header, key,
       or password (grep for `Authorization` in log statements → none; no
       `console`/`.log(` at all).
-- [ ] The redaction-safe key-leak count over the test output = 0.
+- [x] The redaction-safe key-leak count over the test output = 0.
 
 **Verification (runnable):**
 
@@ -1095,7 +1095,82 @@ Log watching throughout (real session, read-only):
   empty key is skipped and the scan continues to later entries before falling
   through to the next source (arguably stricter than "first match wins" —
   safe either way, flagged for the verdict).
-- S3: _pending_
+- S3: done. Created `extension/lib/client.js` (Soup 3 `UsageClient`) and
+  `tests/client-live-test.js` (16 assertions + the 5 `RESULT` lines).
+  **Surface (per plan):** `new UsageClient({baseUrl, userAgent, timeoutSec})`
+  creates one `Soup.Session` (`timeout: 30`) and a client-lifetime
+  `Gio.Cancellable`; `fetchUsage(key, cancellable)` → `{kind: 'ok',
+  httpStatus, usage}` (via `parseUsage`) or the verbatim `classifyResponse`
+  shape `{kind, httpStatus, errorCode?}` or `{kind: 'network-error' |
+  'cancelled'}` (via `classifyTransportError`); `fetchJson(url, {headers,
+  timeoutMs, cancellable})` → raw `{status, bodyText}` for `keys.js`'s local
+  service call; `destroy()` (`session.abort()` + cancel, idempotent). Explicit
+  `User-Agent: opencode-limits/0.1 (gnome-shell-extension)` on every request
+  (never libsoup's default — CF 1010 rule). **Verification:** (1)
+  `gjs -m tests/client-live-test.js` → exit 0, 16 `PASS`, `ALL PASS`, five
+  RESULT lines exactly as the acceptance lists them: `200-case: http=200
+  kind=ok rolling=0 weekly=49 monthly=74` (live percents, not secrets; the
+  resolver gave `source=auth-json keylen=51`), `401-case: http=401
+  kind=auth-expired code=api_key_expired` (legacy `account.json` key,
+  keylen 67), `network-case: kind=network-error` (injected base URL
+  `http://127.0.0.1:1`), `cancel-case: kind=cancelled destroy=no-pending`,
+  `ua-check: kind=ok ua=opencode-limits/0.1 (gnome-shell-extension)`.
+  (2) Static greps: `grep -n 'User-Agent'` → UA-OK (2 hits),
+  `grep -nE "console\.|\.log\("` over `client.js` → no hits (NO-LOG-OK; no
+  logging at all, so no Authorization/Basic/key/password can reach a log);
+  `usage.js`/`keys.js` purity regression → PURE-OK and both prior suites
+  still `ALL PASS`. (3) Redaction-safe leak check (python; 7 secret patterns
+  built **in memory** from the real `auth.json`/`account.json`/
+  `service.json` `key`/`password` values incl. the derived base64 Basic
+  credential; counts only) over the captured test output + `/tmp/opencode/s3/`
+  scratch + `client.js` + `client-live-test.js` → **0 everywhere**; the dummy
+  literal `dummy-key-client-test` appears 0 times in the output. (4) Packaging
+  sanity: `./scripts/pack.sh` → `lib/ shipped via --extra-source=lib` +
+  `OK: zip audit passed`, zip lists `lib/{usage,keys,client}.js` and nothing
+  from `tests/`; plain `gnome-extensions pack extension/` still exits 0 (zip
+  without `lib/` — the accepted M2 behaviour). **Notes for the planner
+  (nothing blocking):** (a) Additive result fields beyond the plan's literal
+  shape: the `ok` result also carries `httpStatus`, and transport errors are
+  `{kind}` only (no `httpStatus` — none exists). (b) Two defensive rules,
+  S2's "programming errors throw" precedent: `fetchUsage` with an
+  empty/non-string key throws before any IO; after `destroy()`,
+  `fetchUsage` returns `{kind: 'cancelled'}` (and `fetchJson` throws) without
+  touching the network — this is also what makes "destroy leaves no pending"
+  observable and keeps S4's disable-race cheap. (c) Per-request
+  `Gio.Cancellable` internally: the caller's cancellable, the client-lifetime
+  one (cancelled by `destroy()`) and an optional per-request `timeoutMs`
+  (`GLib.timeout_add` + cancel — libsoup3 has no per-message timeout) each
+  abort just that request; destroy-time failures classify as `cancelled`
+  ("render nothing"). (d) UA check is a local `Soup.Server` echo on
+  `127.0.0.1` (ephemeral port) through `fetchJson` — the wire request proves
+  the header end-to-end with zero `opencode.ai` traffic (note-3 compliant);
+  the live 200 additionally proves Cloudflare accepts the UA. GJS gotcha for
+  the harness scripts: the request handler receives a **`Soup.ServerMessage`**
+  (`get_request_headers()` / `set_status(code, null)` / `pause()`), not a
+  `Soup.Message`, and a handler that returns without `pause()` is finalized
+  immediately — that bit the first run's destroy case (see (f)). (e)
+  "destroy() leaves no pending" evidence: a `/slow` handler holding a paused
+  message; `destroy()` mid-flight → the promise rejects with a genuine
+  `Gio.IOErrorEnum.CANCELLED`; post-destroy `fetchUsage` → `cancelled` with
+  zero IO; `destroy()` twice OK; process exits 0 promptly. (f) Politeness
+  accounting: **two** full test runs during development (run 1 had one
+  local-only failure — the unpinned `/slow` message — fixed with `pause()`);
+  live `opencode.ai` traffic ≈ 6 one-shots (2× [200, 401] + 2× cancellations
+  aborted before a response), no loops — above the "~4" dev-table estimate
+  but inside the sprint budget; network-error/UA/destroy cases cost zero
+  external requests. (g) Style deviations flagged for ratification: the test
+  uses `print()` (stdout) instead of S1/S2's `console.log` (stderr with the
+  `Gjs-Console-Message:` prefix) for clean evidence capture, and failures
+  accumulate and throw once at the end (so one bad case cannot hide the
+  evidence of the other live one-shots) instead of throwing immediately.
+  (h) The live-200 `percent` range assertion (plan: values in 0–100) held
+  today (0/49/74); if the API ever reports >100 for a rate-limited window
+  (usage.js clamps for display), that assertion is the first thing to
+  revisit — reported as data-vs-plan drift, not silently loosened. (i) The
+  test's resolver injection models "no manual key" (`getSettingsValue: () =>
+  ''`, `getAutoDetect: () => true`) with real dirs and a GLib-backed
+  `readFile`; the chain stops at `auth.json` so the local-service fetch seam
+  stays unexercised live (covered by S2 fixtures + S4 wiring).
 - S4: _pending_
 - S5: _pending_
 - S6: _pending_
