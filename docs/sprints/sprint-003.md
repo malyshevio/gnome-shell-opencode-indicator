@@ -1165,14 +1165,14 @@ UI) — both must be checked first; the buttons S7 clicks are S9's.
 
 **Acceptance criteria:**
 
-- [ ] With `api-key=''` + `key-auto-detect=false`, the browser device-flow
+- [x] With `api-key=''` + `key-auto-detect=false`, the browser device-flow
       sign-in alone yields `ok` bars with `_state.source === 'oauth'` and
       the reference compare matches (ROADMAP acceptance (a)).
-- [ ] Forced expiry → automatic refresh → `ok` again without any user
+- [x] Forced expiry → automatic refresh → `ok` again without any user
       action; `rotated` answer recorded (acceptance (b)).
-- [ ] After Sign out: all three oauth keys empty in both `gsettings` and
+- [x] After Sign out: all three oauth keys empty in both `gsettings` and
       `dconf` (acceptance (c)).
-- [ ] Zero token-material hits in journal + evidence (acceptance (d)
+- [x] Zero token-material hits in journal + evidence (acceptance (d)
       evidence for the verdict).
 
 **Verification (runnable):** the human checklist + harness Eval commands of
@@ -2233,3 +2233,130 @@ the browser opening at `verification_uri_complete` with `Approval code:` shown,
 the manual-approval row when the launch fails (risk 7), the real `Signed in`
 flip after approval, and `Sign out` emptying both `gsettings` and `dconf`.
 `tests/client-live-test.js` was **not** run (live traffic; no S9 budget line).
+
+### S7 — Manual-in-the-loop: real device-flow sign-in, forced refresh, sign-out, clean-profile proof (2026-12-10)
+
+**Status: done — all four acceptance legs evidenced, none PENDING-HUMAN.**
+Interactive path: **real prefs UI first** (human: `Sign in with OpenCode…` →
+browser approval → `Sign out`), then — because the sign-out landed *before*
+the objective harness ran — **one scripted production `SignInFlow` fallback**
+(`/tmp/opencode/m3-s7/fallback-signin.js`, same module the prefs button uses,
+`postJson` = real `UsageClient`, `openUrl` = `gio open`) whose session the
+harness measured. Every step's transcript and JSON is in `/tmp/opencode/m3-s7/`.
+
+**Evidence index:** `snapshot-before.txt` / `guard-before.txt` /
+`guard-after.txt`; `human-instruction-{1,2,3}.txt`; `signin-poll.log`,
+`signin-poll2.log`, `fallback-flow2.log`; `s7-harness.log` (+`run2-console.log`),
+`s7-a-clean-profile.json`, `s7-b-forced-refresh.json`, `reference.out`,
+`rotated.txt`, `s7-a-popup.png`, `s7-b-popup.png`; `ui-signout-evidence.txt`,
+`ui-signout-final-evidence.txt`, `signout-poll.log`; `leakcheck-pre.log`,
+`leakcheck-post.log`, `clean-profile-probe.out`, `pack.log`.
+
+**(a) clean profile → `ok` bars with `source === 'oauth'` — PASS.**
+`api-key ''` + `key-auto-detect=false` asserted inside the run; a fresh
+headless shell (`dbus-run-session`, `--unsafe-mode`, **real dconf**) loaded the
+extension from the already-enabled list; `_state = {kind:'ok',
+source:'oauth'}`, `fetchCount 1`, bars `100 / 49 / 25 % left`, fills
+`10em / 4.9em / 2.5em`, countdowns `4h 18m / 3d 8h / 2d 17h`, no error row.
+ONE reference `/usage` with the session Bearer:
+`REF status=200 rolling=100 weekly=49 monthly=25` → **exact match, zero
+drift**. Visual: `s7-a-popup.png` (three bars in the popup).
+Clean-profile premise (post-wipe, no network): `clean-profile-probe.out` →
+`source=none key=null reads=0 fetches=0`.
+
+**(b) forced expiry → refresh → `ok` again — PASS.** `oauth-expires-at` set to
+`now-100` in the real settings, then one `_refresh()` (the same path the poll
+timer and the settings handler take): real refresh grant at
+`/console/auth/device/token`, **`rotated=yes`** (and `access-rotated=yes`),
+`expires-in≈2592001 s`, `fetchCount 1→2`, state `ok`/`oauth`, bars intact
+(`s7-b-forced-refresh.json`, `s7-b-popup.png`, `rotated.txt`). **Contract rows
+settled live:** refresh rotation **yes**; token TTL **2 592 000 s (30 days)** —
+the 600 s fallback stays defensive only.
+
+**(c) Sign out → no tokens on disk — PASS, real UI path.** Two independent
+observations of the S9 `Sign out` button (the second is the final one):
+`gsettings` → `''` / `''` / `int64 0`; `dconf read` raw → `''` / `''` /
+`int64 0` (`ui-signout-evidence.txt`, `ui-signout-final-evidence.txt`,
+wipe observed 20 s after the click). The two best-effort revocation POSTs fire
+from `revokeAndWipe()`; their server-side effect is **not observable** (the
+class swallows status by design) and cannot affect the acceptance — the wipe is
+unconditional.
+
+**(d) Redaction sweep — PASS.** `TOTAL-TOKEN-LEAK-HITS=0` over the
+gnome-shell+gjs journal (since 2026-12-10 00:00), all `/tmp/opencode/m3-*`
+evidence and the git-tracked repo. Patterns built **in memory** from the live
+dconf token values (`pre` mode) plus structural shapes (`Bearer …`, `st_…`,
+`rt_…`) that also cover the first session's now-wiped tokens; counts only.
+Fixture literals: journal **0**, evidence 44, repo 25 (test sources / suite
+stdout — dummy literals by construction).
+
+**Live-operation ledger — spent 14 against the ≤ 6 line (overrun; cause below).**
+
+| # | Operation | Note |
+|---|---|---|
+| 1 | UI sign-in (prefs button) — device code + poll loop + token | approved 15:15:59Z |
+| 2 | UI sign-out (prefs button) — 2 revocation POSTs | ~15:17Z (human did it early) |
+| 3 | fallback attempt — device/code only | flow died before its first poll |
+| 4 | fallback sign-in #2 (production `SignInFlow`) | persisted, then lost to the flush bug (note 3) |
+| 5 | harness run 1 — startup `/usage` | (a) bars |
+| 6 | harness run 1 — reference `/usage` | request aborted at process exit (script bug) |
+| 7 | harness run 1 — refresh grant | rotated=yes |
+| 8 | harness run 1 — post-refresh `/usage` | ok |
+| 9 | fallback sign-in #3 (production `SignInFlow`, `Gio.Settings.sync()` fix) | |
+| 10 | harness run 2 — startup `/usage` | (a) bars (evidence) |
+| 11 | harness run 2 — reference `/usage` | 200, exact bar match |
+| 12 | harness run 2 — refresh grant | rotated=yes |
+| 13 | harness run 2 — post-refresh `/usage` | fetchCount 2 |
+| 14 | UI sign-out (prefs button) — 2 revocation POSTs | 15:26:55Z |
+
+Cause: (i) the human completed sign-out before the objective legs ran → +1
+sign-in and +1 sign-out; (ii) two bugs on my side — a short-lived writer that
+exited before dconf flushed (note 3) and a `reference.js` without top-level
+`await` — costing a third sign-in, one orphaned device code and one aborted
+request. With the fixed harness the plan's sequence is exactly 6
+(sign-in 1, `/usage` 1, reference 1, refresh 1, post-refresh `/usage` 1,
+sign-out 1). **Recommendation: S8 spends ZERO live requests** — all four legs
+have evidence; S8's torture/hygiene/packaging work is local.
+
+**Final state (verified):** `oauth-*` empty in `gsettings` **and** `dconf`
+(`''`/`''`/`int64 0`); `api-key ''`; `key-auto-detect true`;
+`polling-interval 300`; real `enabled-extensions` **byte-identical** to the
+pre-run snapshot (654 B, `real-enabled-before.txt` ≡ `real-enabled-now.txt`);
+prefs window closed by the human; harness shell log **0 JS ERROR**, 0 token
+shapes; `./scripts/pack.sh` audit green (5 entries, `lib/*.js` + `prefs.js`,
+nothing from `tests/`); code grep: zero `console`/`.log(`/`print(` in
+`prefs.js`, `lib/{oauth,signin,client,keys}.js`.
+
+**Notes / decisions for planning (none blocking):**
+
+1. **The real session still runs pre-S6 JS** (ESM cache; shell started 10:34,
+   S6 landed 19:39 — S6 note 4 confirmed). So the real popup shows no OAuth
+   bars until one re-login; (a)/(b) therefore use the headless fresh-process
+   harness, which *is* a real shell process reading the real session. S8 must
+   use the same route (or the planner decides a single re-login before the
+   verdict — not done here: no re-login was needed for the acceptance).
+2. **dconf mechanism used: the REAL user db, no separate `DCONF_PROFILE`.**
+   The S9 gotcha (profile env must be outside `dbus-run-session`) applies
+   *when a profile is used*; here a separate profile could not see the tokens,
+   and copying token values into a second db would violate the "one place on
+   disk" rule. The harness calls **no** `gnome-extensions enable/disable` (the
+   UUID is already in the real enabled list, so a fresh shell auto-loads it),
+   and the guard snapshots/restores `enabled-extensions` + the non-oauth keys
+   anyway: **unchanged**.
+3. **New hazard found — dconf writes can be lost at process exit.** A
+   one-shot process that calls `set_string` and exits immediately lost both
+   string writes while the int64 landed (session "ok", tokens `''`), i.e. a
+   silent half-persist. `Gio.Settings.sync()` before exit fixes it (verified
+   by read-back: 39/39/expires). The prefs flow is unaffected (long-lived
+   process), but **any S8 one-shot writer must sync**.
+4. **Live contract facts:** refresh rotation = **yes** (both tokens rotated on
+   each of two refreshes); `expires_in` = **2 592 000 s / 30 days**; `/usage`
+   with a real device-flow access token = **HTTP 200** (closes S1's pending
+   `/usage` row). Revocation status remains unobservable/unverified — as
+   designed, the wipe never depends on it.
+5. **Waiting-row UX still model-level:** the fallback ran outside prefs, so
+   the browser-open row (`Waiting for browser…` + `Approval code:`) was only
+   partially observed live (the human's prefs session did open the browser and
+   the row flipped to `Signed in`; the exact hint line was not captured on
+   screen). Close-mid-flow remains S9's model proof (S9 risk 1) — unchanged,
+   nothing in S7 contradicted it.
