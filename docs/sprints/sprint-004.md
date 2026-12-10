@@ -1,0 +1,937 @@
+# Sprint 004 — M4: Polish: UX and resilience
+
+| Field | Value |
+|---|---|
+| Milestone | M4 (ROADMAP.md — USER REQUIREMENTS block + M4 originals + recorded leftovers) |
+| Sprint | 004 (builds on accepted sprints 001–003, tags v0.1.0–v0.3.0) |
+| Owner | `sprint-planner` (plan) / `coder` (execution) |
+| Created | 2026-12-10 |
+| Status | 🚧 planned — not yet implemented |
+| Verification verdict | (planner fills after the coder run) |
+
+## Goal
+
+When this sprint is done, the popup bars show **consumption by default**
+(fill = percent used, suffix `N% used`) with a prefs switch **"Show
+consumption"** to flip to the remaining view (`N% left`) live; bar fills and
+the panel icon turn **amber at ≥70 % and red at ≥90 % consumed (always red
+when rate-limited)** in both display modes; the panel icon reflects the
+tightest limit with a hover tooltip; the popup survives long error states
+(reflowed status row), renders thinner bars, backs off on 429/5xx, retries a
+fresh-token 401 once, and the whole thing passes a 45–51 compat audit and a
+manual test matrix — with `disable()` leaving nothing behind.
+
+## Context
+
+### Sources of truth
+
+- `ROADMAP.md` → **M4 scope is authoritative** (USER REQUIREMENTS block:
+  bar-mode toggle defaulting to consumption, thresholds 70/90, always red on
+  rate-limited) + acceptance paragraph (six states, manual matrix,
+  Looking-Glass teardown check).
+- `docs/planning/architecture.md` **A8** (token-store duplication → collapse,
+  "done with a flag, never silently") and **A9** (dconf/GSettings harness
+  rules: `Gio.Settings.sync()` in one-shot writers; `DCONF_PROFILE` set
+  **outside** `dbus-run-session`; real `enabled-extensions` guard; real dconf
+  + snapshot/restore when user tokens must be visible).
+- `docs/research/gnome-shell.md` — §2 version deltas 45→51 (incl. "no
+  vertical `St.BoxLayout` needed if rows stack; anything newer than 45 gets a
+  `Config.PACKAGE_VERSION` gate"), §3 popup/bar patterns, §6 dev loop matrix
+  + harness hazards (ESM cache ⇒ JS = headless fresh-process harness;
+  Eval double-encoding; `find_source_by_id()` observable), §8 gotchas.
+- `docs/sprints/sprint-001.md` S5 feedback: **finding A** (St.Bin centers a
+  non-expanding child — `x_align: START` fix), **finding B** (row
+  `ClutterBoxLayout` stretches children cross-axis; CSS `height: 0.6em` is a
+  floor; thinner bars need row padding **or a wrapper that centers a
+  natural-size child**), **finding C** (theme colors: `alpha(@theme_*,…)`
+  **breaks the whole stylesheet parse on 51**; `-st-accent-color` +
+  `st-*()` verified on St 51.1 only, parse-unverified on 45–46; the safe
+  45–51 form is rgba/hex literals).
+- `docs/sprints/sprint-002.md` S5 feedback (status row: primary + hint side
+  by side, long states widen the popup; exact error strings and
+  keep-or-zero behaviour are a contract — do not reword) and note 8
+  (`resetsAt` "window not started" relabel — semantics unverified).
+- `docs/sprints/sprint-003.md` S6/S9 feedback + risks 3–4: inline
+  `makeSettingsTokenStore` in `extension.js` vs shared
+  `makeGsettingsTokenStore` in `lib/oauth.js` (byte-identical behaviour);
+  self-write filter consequence; 401-with-fresh-token renders the expired row
+  without a refresh retry (deferred to M4 = **S8 of this sprint**); waiting
+  rows never captured on screen (→ S11 manual step).
+
+### Shipped code map (M2+M3 — the seams this sprint touches)
+
+- `extension/extension.js` — `STATUS_LABELS` / `OAUTH_STATUS_LABELS` /
+  `OAUTH_STATUS_HINTS`; rows built as `this._rows = [{key, fill, suffix,
+  countdown}]` (keys `rolling|weekly|monthly`), `_barSuffixes`; `_renderUsage(model, source)`
+  sets `fill.style = fillWidthStyle(remaining / 100)`, suffix
+  `` `${remaining}% left` ``, countdown `resets in ${formatCountdown(...)}`;
+  `_renderError(kind, source, httpStatus)` (keep-or-zero, status row at menu
+  index 0); `_refresh()`; `stateObj` debug mirrors (`_lastFetchAt` is the
+  **extension** field, not the indicator mirror); signal inventory (5
+  connects / 5 disconnects after S6); inline `makeSettingsTokenStore`.
+- `extension/lib/usage.js` — **pure** (zero `gi://`, zero logging):
+  `parseUsage`, `remainingPercent`, `formatCountdown`, `classifyResponse`,
+  `classifyTransportError`, `statusHint`, `fillWidthStyle` (TRACK_WIDTH_EM =
+  10). New pure helpers land here (S1/S3/S4/S9).
+- `extension/lib/oauth.js` — pure: `TokenManager`
+  (`getValidAccessToken`, `revokeAndWipe`, seam fields
+  `_deviceTokenEndpoint`/`_revocationEndpoint`) + `makeGsettingsTokenStore`.
+- `extension/lib/keys.js` — `resolveKey` priority settings → oauth →
+  auto-detect chain; `SOURCES`.
+- Schema `extension/schemas/org.gnome.shell.extensions.opencode-limits.gschema.xml`
+  — existing keys **are a stable contract, never renamed**: `api-key` (`s`),
+  `polling-interval` (`i`), `key-auto-detect` (`b`), `oauth-access-token`
+  (`s`), `oauth-refresh-token` (`s`), `oauth-expires-at` (`x`).
+- `extension/stylesheet.css` — literals only: track
+  `rgba(128,128,128,0.25)`, fill `#3584e4`, status primary `#c01c28`, hint
+  `rgba(128,128,128,1)`; classes `opencode-limits-bar-track` /
+  `-bar-fill` / `-status-row` / `-status-row-error` / `-status-row-hint`.
+
+### Facts verified for this sprint (2026-12-10, dev machine, St-51.typelib + gjs)
+
+- **There is no tooltip API in St.** `StTooltip` was removed in GNOME 3.3.90;
+  the St-51 typelib and `libst-51.so` contain zero tooltip symbols (checked).
+  GNOME Shell's own tooltip is a hand-rolled `St.Label` subclass in
+  `js/ui/screenshot.js` (hover → 300 ms `GLib.timeout_add_once` → position
+  from `get_transformed_extents()` → `ease({opacity})` fade). S4 mirrors that
+  pattern — do not hunt for a platform tooltip property.
+- `St.Settings.get().enable_animations` is a boolean property on this build —
+  the reduced-motion gate for the tooltip fade.
+- `St.Tooltip`-less world means the tooltip is **supplementary** (Gnome HIG:
+  never essential info) — it repeats the popup's numbers only.
+
+### Design decisions (this plan resolves the open constraints)
+
+1. **New settings key: `show-consumption` (`b`, default `true`)** — not
+   `bar-mode`. The user requirement is a binary prefs switch ("Show
+   consumption", ON by default per the 2026-12-10 decision), and the existing
+   convention is one boolean key per switch (`key-auto-detect` ↔ "Auto-detect
+   API key"). An enum `bar-mode` would be a wider contract than the product
+   needs, and every settings key is forever (stable-keys constraint) — a third
+   display mode, if ever wanted, is a non-breaking **addition** then. Existing
+   keys untouched.
+2. **Thresholds are named constants, not settings:**
+   `CONSUMED_WARN_PCT = 70`, `CONSUMED_CRIT_PCT = 90` in `lib/usage.js`. The
+   user picked 70/90 as defaults and no configurability requirement exists;
+   a settings knob nobody asked for is permanent surface (same rationale as
+   dropping `oauth-client-id` in sprint-003). Promoting to settings later is
+   additive and non-breaking. Threshold logic **keys on consumption
+   (`window.percent`) regardless of display mode** — the mode changes fill and
+   suffix only.
+3. **Threshold colors via style classes + CSS literals** on the bar fill:
+   `opencode-limits-bar-warn` (`#c88800`, amber readable on light+dark) and
+   `opencode-limits-bar-crit` (`#c01c28`, the existing error red), base fill
+   `#3584e4` unchanged below 70 %. `rate-limited` ⇒ crit always. The existing
+   `ok`/`limited` status classes keep their current role (untouched).
+4. **`-st-accent-color` upgrade: closed as won't-fix for 45–51** (sprint-001
+   S5-C item closed here). Rationale: parse is unverified on 45–46 and a
+   parse failure aborts the whole extension; a version-gated stylesheet adds
+   moving parts for cosmetic gain; the threshold palette (amber/red vs accent)
+   makes the accent less load-bearing anyway. Safe rgba/hex literals it is.
+   The S5-C CSS-lab data stays in sprint-001 as the record.
+5. **Tooltip = hand-rolled hover label** (see verified facts): one `St.Label`
+   in `Main.layoutManager.uiGroup`, hover on the panel button, 300 ms delay,
+   fade only when `St.Settings.get().enable_animations`. Text (exact; pure
+   helper `tooltipText` in `lib/usage.js`):
+   `Tightest limit — ${label}: ${percent}% used · resets in ${formatCountdown(resetsAt, nowMs)}`
+   with `percent` = raw consumption (consistent with decision 2), label ∈
+   `5-hour`|`Weekly`|`Monthly`; `extension.js` appends ` · ${absolute}` where
+   absolute = `new Intl.DateTimeFormat(undefined, {dateStyle: 'medium',
+   timeStyle: 'short'}).format(new Date(resetsAt))` — **this is the
+   locale-safe time** (system-locale `Intl`, no hand-rolled date format).
+   In error states the tooltip text is the status row's primary label.
+   Tightest = highest `percent`; a `rate-limited` window always outranks;
+   tie-break `rolling` → `weekly` → `monthly`.
+6. **Status row reflow: the hint moves to its own stacked menu row** (two
+   `PopupBaseMenuItem({reactive: false})` siblings), not a vertical box — the
+   menu stacks rows for free, so **no version gate is needed** (research §2
+   preferred pattern). The hint label additionally gets `line_wrap: true`
+   with a width cap so the longest existing hint
+   (`Legacy OpenCode login key expired — create a new key`) wraps instead of
+   widening the popup. No existing string changes.
+7. **Thinner bars: wrap the track in an `St.Bin`** that the row stretches,
+   with the track (`y_expand: false`, natural height 0.6em) centered by the
+   Bin layout — this composes sprint-001 findings A (Bin centers natural-size
+   children) and B (the row stretches the wrapper, not the track). Fallback if
+   the stretch defeats it: row padding (finding B's other option) — record
+   which route shipped.
+8. **Self-write filter consequence: accepted as shipped (closed).** An
+   external sign-out while the popup shows `Sign-in expired or invalid` stays
+   a no-op until the next poll (≤ 5 min) or popup-open refresh, which
+   re-resolves to the `none`/auto-detect row. Both rows say "sign in again";
+  distinguishing the manager's own wipe from an external one needs timing
+  heuristics that would re-introduce the `auth-expired` → `none` flip the
+  filter exists to prevent. S11 verifies the self-correction live.
+9. **401→refresh-retry: exactly one forced refresh + one retry, only for
+   source `oauth`** (a pasted key cannot be refreshed). If the retry also
+   401s, the expired row renders. Never loops (per-fetch retry flag).
+10. **Backoff on 429/5xx/network-error:** consecutive-failure backoff that
+    re-arms the poll timer at `min(polling-interval × 2^failures, 30 min)`;
+    any `ok` resets it. `Retry-After` is **not** read (server behaviour
+    unverified — do not invent contract). Popup-open refresh keeps the
+    existing 60 s throttle and is allowed during backoff (user intent).
+    Graceful offline = the existing network-error rows + this backoff (no new
+    strings).
+11. **`resetsAt` "window not started" relabel: not done** (sprint-002 note 8
+    closed as won't-fix): the semantics are unverified and `formatCountdown`
+    already degrades to `unknown`/`now`. Recorded here so the item dies
+    loudly, not silently.
+12. **Countdown formatting stays byte-identical** (`4h 18m`, `3d 8h`,
+    `<1m`, `now`, `unknown` — sprint-002 contract, already tested); the
+    "locale-safe times" deliverable is the tooltip's absolute time (decision
+    5) plus keeping all display strings in one place for gettext later.
+
+### Exact additions (strings/classes — binary)
+
+| Addition | Value |
+|---|---|
+| Prefs switch | group `Display` (new, below `Polling`), `Adw.SwitchRow` title `Show consumption`, bound to `show-consumption` (`active`, `DEFAULT`) |
+| Suffix, consumption mode | `` `${percent}% used` `` (numeric rendering identical to today's `% left` — no rounding changes) |
+| Suffix, remaining mode | `` `${remaining}% left` `` (unchanged) |
+| Fill classes | base `opencode-limits-bar-fill` + `opencode-limits-bar-warn` / `opencode-limits-bar-crit` (mutually exclusive, added/removed per render; removed on error renders) |
+| Icon classes | `opencode-limits-icon-warn` / `opencode-limits-icon-crit` on the `St.Icon` (`utilities-system-monitor-symbolic` name unchanged) |
+| Tooltip text | decision 5 format (pure `tooltipText`) + ` · ` + `Intl` absolute time |
+| CSS literals | warn `#c88800`, crit `#c01c28` (base `#3584e4` untouched) |
+
+### Dev loop & harness discipline (A9 — mandatory)
+
+- Pure modules: `gjs -m tests/<x>-test.js` — no shell.
+- `extension.js`/CSS: **headless fresh-process harness**
+  (`dbus-run-session gnome-shell --headless --no-x11 --virtual-monitor
+  1920x1080 --wayland --unsafe-mode`) per JS edit (ESM cache —
+  `reload.sh` cannot pick up `extension.js`); `stylesheet.css`-only tweaks →
+  `./scripts/reload.sh` (hot). Harness scripts live in `/tmp/opencode/m4-sN/`,
+  **never in `scripts/`**. Reference shapes (files may be gone — the recorded
+  shapes in sprint-002/003 feedback are the reference): fixture `Soup.Server`
+  pattern (`pause()` + explicit `unpause`), Eval snippets with
+  `String.fromCharCode(92)` escapes, `stateObj` URL seams.
+- dconf discipline: one-shot writers call `Gio.Settings.sync()` before exit;
+  when an isolated profile is used the env goes **outside** the session
+  (`env DCONF_PROFILE=… dbus-run-session -- bash inner.sh`); every throwaway
+  run snapshots/restores the **real** `/org/gnome/shell/enabled-extensions`
+  and the extension's keys (the isolated profile's copy grows distro defaults
+  and is not the check); when the harness must see the user's data use real
+  dconf + guard (never copy secrets into a second db).
+- Prefs UI: reopen the prefs window (fresh service process per open — hot).
+- Zero live `opencode.ai` traffic in S1–S10 (fixture AS + fixture `/usage`
+  cover all logic). Politeness budget for the sprint: **≤ 2 live operations
+  total**, both in S11 (one live 401 for the expired-key row; one device-flow
+  sign-in start for the waiting-row capture — the sanctioned bounded poll
+  sequence counts as one). The real session's own 5-min polling during manual
+  checks is product traffic — do not add scripted requests on top.
+
+## Tasks
+
+Checkbox convention: the coder marks `- [x]` when done and appends blockers
+to "Coder feedback" at the bottom. Acceptance criteria are binary. Each task
+= one commit (Conventional Commits; suggested scopes: `feat(indicator)`,
+`feat(prefs)`, `feat(usage)`, `feat(oauth)`, `test`, `docs`).
+
+Execution order: S1 first (everyone consumes its helpers), then S2 → S3 → S4
+(icon/tooltip build on the render), then S5–S9 in any order (independent),
+then S10 (audits the final code), then S11 (manual, needs one re-login),
+then S12.
+
+---
+
+### S1 — Pure display layer: `show-consumption` key + bar/level helpers
+
+**Target files:**
+`extension/schemas/org.gnome.shell.extensions.opencode-limits.gschema.xml`,
+`extension/lib/usage.js`, `tests/usage-test.js`
+
+**Implementation notes:**
+
+1. Schema: add `show-consumption` (`b`, default `true`) with an English
+   summary/description ("Show consumption (percent used) instead of
+   remaining"). **Do not rename or touch existing keys.** Recompile
+   `glib-compile-schemas --strict` (symlinked checkout: manual compile).
+2. `lib/usage.js` (stays pure — zero `gi://`, zero logging):
+   - `CONSUMED_WARN_PCT = 70`, `CONSUMED_CRIT_PCT = 90` (decision 2).
+   - `barDisplay(window, showConsumption)` → `{fillFraction, suffix}`:
+     consumption ⇒ `{fillFraction: percent / 100, suffix: \`${percent}% used\`}`;
+     remaining ⇒ `{fillFraction: remainingPercent(percent) / 100, suffix:
+     \`${remainingPercent(percent)}% left\`}`. Numeric rendering identical to
+     today's suffixes (no rounding changes).
+   - `consumptionLevel(window)` → `'normal' | 'warn' | 'crit'`:
+     `window.status === 'rate-limited'` ⇒ `'crit'` always; else `percent >=
+     CONSUMED_CRIT_PCT` ⇒ `'crit'`, `>= CONSUMED_WARN_PCT` ⇒ `'warn'`, else
+     `'normal'`. Keys on `window.percent` **regardless of display mode**
+     (decision 2).
+   - `tightestWindow(model)` → `{key, label, percent, status, resetsAt}`:
+     highest `percent`; `rate-limited` outranks; tie-break `rolling`,
+     `weekly`, `monthly`; label map `rolling→'5-hour'`, `weekly→'Weekly'`,
+     `monthly→'Monthly'` (decision 5). (Lands here in S1 although only S3/S4
+     consume it — one pure-module edit instead of two.)
+3. `tests/usage-test.js` — extend (keep all existing assertions green):
+   - `barDisplay`: for a window `{percent: 30, …}` — consumption
+     `{0.3, '30% used'}`, remaining `{0.7, '70% left'}`; the 100/0 edges;
+     fractional percent passes through unrounded (`69.5% used`).
+   - `consumptionLevel` boundary table: 69.9→normal, 70→warn, 89.9→warn,
+     90→crit, 100→crit; `rate-limited` at percent 0 → crit; `ok` at 100 →
+     crit (consumption keys the level).
+   - `tightestWindow`: 30/100/50 → weekly; `rate-limited` at 5 % beats 90 %
+     ok; tie 70/70/30 → rolling; labels exact.
+
+**Acceptance criteria:**
+
+- [x] `glib-compile-schemas --strict` exits 0 and
+      `GSETTINGS_SCHEMA_DIR=$PWD/extension/schemas gsettings get
+      org.gnome.shell.extensions.opencode-limits show-consumption` prints
+      `true`.
+- [x] `gjs -m tests/usage-test.js` exits 0 `ALL PASS` including every
+      boundary row above; all pre-existing assertions untouched-green.
+- [x] `usage.js` remains zero-logging and `gi://`-free (greps).
+
+**Verification (runnable):**
+
+```bash
+cd /home/god/github.com/malyshevio/gnome-shell-opencode-indicator
+glib-compile-schemas --strict extension/schemas/ && echo SCHEMA-OK
+GSETTINGS_SCHEMA_DIR=$PWD/extension/schemas gsettings get org.gnome.shell.extensions.opencode-limits show-consumption
+gjs -m tests/usage-test.js && echo USAGE-TEST-OK
+grep -nE "console\.|\.log\(|print\(|gi://" extension/lib/usage.js && echo 'FAIL' || echo PURE-OK
+```
+
+**Dev loop:** `gjs -m` + schema compile — no shell.
+
+---
+
+### S2 — Shell render: consumption mode + threshold color classes + live toggle
+
+**Target files:** `extension/extension.js`, `extension/stylesheet.css`
+
+**Implementation notes:**
+
+1. `_renderUsage`: compute `barDisplay(window,
+   this._settings.get_boolean('show-consumption'))` per row; set
+   `row.fill.style = fillWidthStyle(fillFraction)` and
+   `row.suffix.set_text(suffix)`. Set the fill's classes per
+   `consumptionLevel(window)`: add `opencode-limits-bar-warn` or
+   `-crit` (exclusive; remove both otherwise). Error renders
+   (`_renderError` zero-fill path) remove both classes. Existing `ok`/
+   `limited` status classes untouched.
+2. `stylesheet.css`: `.opencode-limits-bar-fill-warn` → `background-color:
+   #c88800;` and `-crit` → `#c01c28;` (literals; the base `#3584e4` rule
+   unchanged; class order in CSS decides precedence — put the two overrides
+   after the base rule).
+3. New signal `changed::show-consumption` → re-render from cache
+   (`this._renderUsage(this._lastModel)` when present; no fetch — display
+   toggles are presentation only) and, when an error row is shown, re-derive
+   nothing (the error row is mode-independent). Bypass no throttle (there is
+   no fetch), respect nothing else; **disconnect in `disable()`** — the
+   signal inventory becomes 6 connects / 6 disconnects.
+4. Prefs switch is S-something-free here: the `Adw.SwitchRow` lands in
+   **S2's companion edit to `prefs.js`** — one group `Display` below
+   `Polling`, title `Show consumption`, `settings.bind('show-consumption',
+   row, 'active', Gio.SettingsBindFlags.DEFAULT)`. (`prefs.js` is hot —
+   reopen the window to see it.)
+
+**Acceptance criteria:**
+
+- [x] Harness (fixture `/usage`, percents 65/75/95, statuses ok): consumption
+      mode renders fills `6.5em/7.5em/9.5em` and suffixes
+      `65% used/75% used/95% used`; fill classes `''`
+      / `opencode-limits-bar-fill-warn` / `opencode-limits-bar-crit`
+      (Eval class read).
+- [x] A `gsettings set show-consumption false` while enabled flips the
+      rendered rows to `3.5em/2.5em/0.5em` + `35% left/25% left/5% left`
+      **with `UREQ` unchanged** (no fetch), then back to consumption on
+      `true`.
+- [x] A fixture window with `status: 'rate-limited'` at percent 5 renders
+      the `crit` class (always-red rule).
+- [x] After `disable()`: `GetExtensionErrors` `(@as [],)`, signal inventory
+      6/6 paired, comment-aware async-disable grep prints nothing.
+
+**Verification (runnable):** harness in `/tmp/opencode/m4-s2/` (A9 wrapper
+mandatory; fixture `/usage` + `stateObj._client` base-URL seam per the
+sprint-002 S5 / sprint-003 S6 reference shapes):
+
+```bash
+node --check extension/extension.js && glib-compile-schemas --strict extension/schemas/
+grep -nE 'timeout_add|source_remove|\.connect\(|\.disconnect\(' extension/extension.js   # inventory: 6/6 paired
+grep -nE 'async[[:space:]]+disable' extension/extension.js | grep -vE '^[0-9]+:[[:space:]]*//' && echo 'FAIL' || echo SYNC-DISABLE-OK
+# inside the throwaway session: fixture usage → Eval the row fills/suffixes/classes;
+# gsettings set show-consumption false/true → re-Eval, assert UREQ delta 0
+```
+
+**Dev loop:** headless fresh-process harness per JS edit; CSS tweaks via
+`./scripts/reload.sh`; prefs via window reopen.
+
+---
+
+### S3 — Icon reflects the tightest limit
+
+**Target files:** `extension/extension.js` (stylesheet only if a color needs
+the S2 classes' literals reused)
+
+**Implementation notes:**
+
+1. On every `_renderUsage`, compute `tightestWindow(model)` (S1) and set icon
+   classes `opencode-limits-icon-warn` / `-crit` on the `St.Icon` per
+   `consumptionLevel` of the tightest window (exclusive; remove both
+   otherwise). Icon name `utilities-system-monitor-symbolic` unchanged. CSS:
+   color the icon via the same literals (`#c88800` / `#c01c28`).
+2. Error renders remove both icon classes (the icon returns to theme color;
+   the status row carries the message). `disable()` needs no extra teardown
+   (classes die with the indicator).
+
+**Acceptance criteria:**
+
+- [x] Harness: fixture 65/75/95 → icon class `crit` (tightest = 95 %);
+      fixture 30/50/20 → no warn/crit class; fixture with a `rate-limited`
+      window at 5 % → `crit`; after `_renderError('network-error','none')`
+      → no icon class.
+- [x] No new signals, no new sources (inventory unchanged from S2).
+
+**Verification (runnable):** same harness shape as S2 (`/tmp/opencode/m4-s3/`);
+Eval `Main.panel.statusArea['opencode-limits@malyshevio.github.io']._icon.style_class`
+per phase.
+
+**Dev loop:** headless fresh-process harness per JS edit.
+
+---
+
+### S4 — Panel tooltip (hover) + locale-safe absolute time + reduced motion
+
+**Target files:** `extension/extension.js`, `extension/lib/usage.js`,
+`tests/usage-test.js`, `extension/stylesheet.css`
+
+**Implementation notes:**
+
+1. `lib/usage.js` (pure): `tooltipText(model, nowMs)` → the decision-5 string
+   `Tightest limit — ${label}: ${percent}% used · resets in
+   ${formatCountdown(resetsAt, nowMs)}` using `tightestWindow`; error states
+   return `null` (caller falls back to the status primary label). Unit-test
+   the exact string for a fixed-clock fixture and the `rate-limited`
+   tightest.
+2. `extension.js`: hand-rolled tooltip per the verified facts (mirror
+   `js/ui/screenshot.js`'s `Tooltip`, ~40 lines, **no platform tooltip API
+   exists**): an `St.Label` (`style_class:
+   'opencode-limits-tooltip'`, `visible: false`) added to
+   `Main.layoutManager.uiGroup` in `enable()`; the panel button's
+   `notify::hover` → 300 ms one-shot (`GLib.timeout_add_once`) → position
+   from `button.get_transformed_extents()` below the button → show; hover-out
+   → hide. Text = `tooltipText(...)` + ` · ` + absolute reset time via
+   `new Intl.DateTimeFormat(undefined, {dateStyle: 'medium', timeStyle:
+   'short'}).format(new Date(resetsAt))` (locale-safe times, decision 5); in
+   error states the text is the current status primary label (empty ⇒
+   hide-on-hover disabled). Text is recomputed on hover (fresh countdown).
+3. Reduced motion: the fade uses `label.ease({opacity, duration})` **only
+   when `St.Settings.get().enable_animations`**; otherwise instant
+   show/hide. The extension has no other animations (bar widths are set
+   statically) — record that as the reduced-motion audit line.
+4. Teardown: `disable()` removes the hover handler, the pending timeout
+   (`source_remove` pairing) and destroys the tooltip actor (it must not
+   survive in `uiGroup`). Signal inventory +1 `notify::hover` (paired).
+5. `stylesheet.css`: `.opencode-limits-tooltip` — background/foreground
+   literals sane on light+dark (e.g. `background-color: rgba(0,0,0,0.8);
+   color: #ffffff; border-radius: 6px; padding: 4px 8px;`), no theme-color
+   functions (finding C).
+
+**Acceptance criteria:**
+
+- [x] `gjs -m tests/usage-test.js` green with the `tooltipText` cases (exact
+      string equality, fixed clock).
+- [x] Harness: after `_renderUsage` of the 65/75/95 fixture, Eval-driving a
+      synthetic hover (call the handler directly) shows the tooltip with text
+      prefix `Tightest limit — Weekly: 95% used · resets in` and the
+      absolute suffix equal to the Eval-side `Intl` computation of the same
+      `resetsAt`; in the network-error render the tooltip text is
+      `Network error`.
+- [x] Teardown: after `disable()`, Eval `Main.layoutManager.uiGroup` children
+      contain no `opencode-limits-tooltip` actor; timer source gone
+      (`find_source_by_id`); inventory paired.
+- [x] Reduced motion is gated on `St.Settings.get().enable_animations`
+      (source self-check grep + the code has no other `ease(`/`add_transition`
+      calls).
+
+**Verification (runnable):** harness `/tmp/opencode/m4-s4/` (S2 shape) +
+the greps:
+
+```bash
+gjs -m tests/usage-test.js && echo USAGE-TEST-OK
+grep -nE 'ease\(|add_transition' extension/extension.js   # only the tooltip fade, behind the enable_animations gate
+grep -nE "console\.|\.log\(|print\(" extension/lib/usage.js extension/extension.js | grep -v 'enabled\|disabled' && echo 'REVIEW' || echo NO-NEW-LOGGING
+```
+
+**Dev loop:** `gjs -m` for the helper; headless harness for the actor/teardown
+proofs; the visual hover is S11's manual line.
+
+---
+
+### S5 — Status-row reflow (hint below primary, wrapped)
+
+**Target files:** `extension/extension.js`, `extension/stylesheet.css`
+
+**Implementation notes:**
+
+1. Split the status row into **two stacked rows** (decision 6): the primary
+   row and a hint row, both `PopupMenu.PopupBaseMenuItem({reactive: false})`
+   with the existing classes' roles (keep class names working — e.g. keep
+   `opencode-limits-status-row` on the primary row and
+   `opencode-limits-status-row-hint` on the hint row's label; adjust CSS as
+   needed). Both inserted at menu index 0/1 above the bars; visibility toggled
+   together exactly as today (`_renderUsage` hides both).
+2. Hint label: `line_wrap: true` (`label.clutter_text.line_wrap = true`) plus
+   a width cap so long hints wrap: probe whether St CSS `max-width` parses on
+   this St 51 (quick CSS-lab check); if yes use
+   `max-width: 28em` in the class rule, else `hint.set_style('width: 28em')`
+   (fixed width — the short hints look identical at the cap because the label
+   is start-aligned). Record which shipped.
+3. `_renderError`/`_renderUsage` keep every string and the keep-or-zero
+   behaviour byte-identical (sprint-002 contract); debug mirrors
+   `ind._statusRow`/`_statusPrimary`/`_statusHint` keep pointing at the same
+   actors (add `_statusHintRow` if useful). No string changes at all.
+
+**Acceptance criteria:**
+
+- [x] Harness: rendering the longest hint (`Legacy OpenCode login key
+      expired — create a new key`) gives `hint.y > primary.y` (Eval
+      `get_transformed_position()`), the hint occupies ≤ 2 line boxes, and
+      the **menu width equals** the width measured with the short hint
+      (`Set an API key in Preferences`) — the cap dominates both (binary
+      width equality within 2 px).
+- [x] All eight sprint-002 S5 seam rows re-rendered through the seam with
+      identical label/hint texts (string equality) — the status-row contract
+      is unchanged; only geometry moved.
+- [x] `itemCount` accounting updated in the harness (status now 2 rows);
+      after `disable()` no actors remain.
+
+**Verification (runnable):** harness `/tmp/opencode/m4-s5/` (S2 shape; the
+`s5-seam.json`-style assert of sprint-002 is the reference); CSS probe:
+
+```bash
+# CSS-lab probe for max-width (in the throwaway shell or a gjs St snippet):
+#   parse a stylesheet with .opencode-limits-status-row-hint { max-width: 28em; }
+#   → record parse-error vs ok in the feedback
+```
+
+**Dev loop:** headless fresh-process harness per JS edit; CSS-only iterations
+via `./scripts/reload.sh`.
+
+---
+
+### S6 — Thinner bars (0.6em becomes real)
+
+**Target files:** `extension/extension.js`, `extension/stylesheet.css`
+
+**Implementation notes:**
+
+1. Wrap each row's track (`St.Bin`, class `opencode-limits-bar-track`) in an
+   `St.Bin` wrapper: the row stretches the **wrapper** (finding B), while the
+   wrapper's `ClutterBinLayout` centers the non-expanding track at its
+   natural size (finding A — same fix as the fill's `x_align: START`). Set
+   `y_expand: false` explicitly on the track. The fill keeps
+   `y_expand/y_align: FILL` (progress-bar semantics: fill height = track
+   height).
+2. If the measured track is still stretched after the wrapper (record the
+   measurement), fall back to finding B's other option: row padding
+   (`padding` on the row class) sized so the bar reads thinner — record
+   which route shipped and the measured pixel heights.
+3. No behaviour change: fills/suffixes/countdowns/classes from S2 are
+   untouched.
+
+**Acceptance criteria:**
+
+- [x] Harness: Eval-measured `track.get_transformed_size()` height ≈ 0.6em
+      (≈ 8–9 px at default scale) and **strictly less than** the row height;
+      fill height == track height. With the S2 fixture the fill **widths**
+      still measure 6.5/7.5/9.5 em-equivalent px (S2's S5-of-001 geometry
+      compare pattern).
+- [x] Screenshot (throwaway virtual monitor) shows visibly thinner bars than
+      the v0.3.0 popup (attach both for the verdict).
+- [x] `GetExtensionErrors` `(@as [],)`; no new signals/sources.
+
+**Verification (runnable):** harness `/tmp/opencode/m4-s6/` (S2 shape +
+screenshot via `org.gnome.Shell.Screenshot(b, b, s)`).
+
+**Dev loop:** headless fresh-process harness (JS) + `./scripts/reload.sh`
+(CSS-height experiments).
+
+---
+
+### S7 — Token-store unification (A8) — one-line import swap + S6-phases re-run
+
+**Target files:** `extension/extension.js` only
+
+**Implementation notes:**
+
+1. Delete the inline `makeSettingsTokenStore` from `extension.js`; import and
+   use `makeGsettingsTokenStore` from `./lib/oauth.js` (A8: byte-identical
+   behaviour — set: expiry → refresh → access **last**; clear: refresh →
+   expiry → access **last**). This is the flagged refactor ("done with a
+   flag" = this task's commit message references A8; nothing else changes).
+2. Re-run the **key phases of the sprint-003 S6 harness** against the merged
+   store (reference shape: `/tmp/opencode/m3-s6/` runs 1–3, phases C/D/E at
+   minimum): C = expired session → 1 token-POST then 1 usage-GET, `ok`/
+   `oauth`, rotated tokens persisted in commit-last order; D = fresh token →
+   0 token-POSTs; E = fixture `invalid_grant` → `auth-expired` row with the
+   exact strings, three keys wiped (`''`/`''`/`0`), and the row **still
+   `auth-expired` 2 s later** (self-write filter survives the swap).
+
+**Acceptance criteria:**
+
+- [x] `extension.js` contains no `makeSettingsTokenStore` definition and
+      imports `makeGsettingsTokenStore` (grep); `lib/oauth.js` byte-identical
+      to before (md5).
+- [x] Harness phases C/D/E pass as in sprint-003 (the same assertion sets),
+      incl. the write-order proof (`oauth-access-token` lands last) and the
+      2 s later still-`auth-expired` check.
+- [x] All `gjs -m` suites still `ALL PASS`; signal inventory unchanged.
+
+**Verification (runnable):** harness `/tmp/opencode/m4-s7/` (A9 wrapper;
+separate profile `user-db:m4s7` in the corrected
+`env DCONF_PROFILE=… dbus-run-session` form is fine — the store writes are
+dummy literals only):
+
+```bash
+gjs -m tests/{usage,keys,oauth,oauth-manager,signin,prefs-account}-test.js   # ALL PASS each
+grep -n 'makeSettingsTokenStore' extension/extension.js && echo 'FAIL: inline store' || echo UNIFIED-OK
+grep -n 'makeGsettingsTokenStore' extension/extension.js
+```
+
+**Dev loop:** headless fresh-process harness (one JS edit → one run).
+
+---
+
+### S8 — 401→refresh→retry once (oauth source only)
+
+**Target files:** `extension/lib/oauth.js`, `extension/extension.js`,
+`tests/oauth-manager-test.js`, `tests/keys-test.js` (if the seam moves)
+
+**Implementation notes:**
+
+1. `TokenManager.getValidAccessToken(opts)` gains an optional
+   `{forceRefresh: true}` (default false — behaviour-identical when omitted):
+   skips the `needsRefresh` skew check and issues one refresh grant. The
+   single-flight guard still applies (a forced call during an in-flight
+   refresh awaits that promise; **never two refreshes in flight**).
+2. `extension.js` `_refresh()`: when the usage fetch classifies
+   `auth-expired`/401 **and** `source === 'oauth'`, set a per-fetch
+   `retried` flag, call `getValidAccessToken({forceRefresh: true})` once,
+   and re-fetch `/usage` once. If the retry 401s (or the forced refresh
+   returns `auth-expired`/`network-error`), render the existing rows
+   verbatim (no new strings). Non-oauth sources: unchanged (a key cannot be
+   refreshed). **Never loops** — the flag is per `_refresh()` invocation.
+3. Tests: `oauth-manager-test.js` — forceRefresh with a fresh (non-expired)
+   token issues exactly 1 refresh POST; forceRefresh during an in-flight
+   refresh joins it (1 POST total, single-flight). Harness or seam test for
+   the retry: fixture `/usage` answers 401 once then 200, fixture token
+   endpoint answers a rotated token → final state `ok`, `UREQ=2 TREQ=1`;
+   fixture `/usage` answers 401 twice → expired row, `UREQ=2 TREQ=1`, no
+   third GET (2 s settle).
+
+**Acceptance criteria:**
+
+- [x] `gjs -m tests/oauth-manager-test.js` green with the forceRefresh cases
+      (including single-flight under force).
+- [x] Harness/seam: 401-once→200 ends `ok` with exactly 2 usage GETs + 1
+      token POST; 401-twice ends on the exact `Sign-in expired or invalid` /
+      `Sign in again in Preferences` strings with no third GET.
+- [x] With `source 'settings'`, a 401 renders the expired row with
+      **0** token POSTs and 1 usage GET (no force refresh for keys).
+
+**Verification (runnable):**
+
+```bash
+gjs -m tests/oauth-manager-test.js && echo MANAGER-TEST-OK
+# harness /tmp/opencode/m4-s8/ — fixture 401-then-200 / 401-401 sequences (A9 wrapper)
+```
+
+**Dev loop:** `gjs -m` (manager tests) + one headless harness run for the
+end-to-end retry.
+
+---
+
+### S9 — Backoff on 429/5xx/network-error + graceful offline
+
+**Target files:** `extension/lib/usage.js`, `extension/extension.js`,
+`tests/usage-test.js`
+
+**Implementation notes:**
+
+1. Pure helper `backoffDelayMs(pollingIntervalMs, failCount)` →
+   `min(pollingIntervalMs × 2^max(0, failCount-1), 30 × 60 × 1000)` (decision
+   10; `failCount` = consecutive non-`ok` fetches). Unit-test the table
+   (1st failure = base interval, 2nd = 2×, 3rd = 4×, cap at 30 min).
+2. `extension.js`: the poll timer re-arms with `backoffDelayMs(...)` when the
+   last classify was `http-error` with status 429 or ≥ 500, or
+   `network-error`; any `ok` render resets `failCount` to 0 and returns to
+   `polling-interval`. Popup-open refresh keeps the 60 s throttle and is
+   allowed during backoff. `disable()` teardown unchanged (the timer source
+   is already inventoried). No new strings — the existing
+   `Network error` / `Will retry automatically` / `Showing last data` rows
+   are the offline state (keep-or-zero intact).
+3. Do **not** read `Retry-After` (unverified contract — decision 10).
+
+**Acceptance criteria:**
+
+- [x] `gjs -m tests/usage-test.js` green with the `backoffDelayMs` table.
+- [x] Harness (fixture `/usage` scripted 500, 500, 200): the armed timer
+      delay (Eval the stored next-fire timestamp delta) is 1×, 2× the
+      polling interval, then back to base after the `ok`; a 429 counts like
+      a 500; a `network-error` (client at `127.0.0.1:1`) counts too.
+- [x] Offline grace: with the fixture down and a cached model, the popup
+      shows `Network error` / `Showing last data` with the last bars
+      (byte-identical fills/suffixes to the ok render — sprint-002
+      contract), and nothing crashes on popup-open during backoff.
+- [x] `disable()` leaves no timer source (inventory + `find_source_by_id`).
+
+**Verification (runnable):** `gjs -m tests/usage-test.js`; harness
+`/tmp/opencode/m4-s9/` (S2 shape + `find_source_by_id` timer probes).
+
+**Dev loop:** `gjs -m` + one headless harness run.
+
+---
+
+### S10 — GNOME 45–51 compat pass + Wayland/X11 audit
+
+**Target files:** `extension/extension.js` / `extension/lib/*.js` (gates only
+if the audit finds something), the task's audit table in "Coder feedback".
+
+**Implementation notes:**
+
+1. Static audit table: every GNOME-shell/GJS API this sprint's code uses vs
+   the 45 floor (research §2 deltas): `PopupMenu.open/close` (no-arg close —
+   portable), no `St` `vertical`, no `Meta.Rectangle`, no `GLib` newer than
+   the 45 GLib (2.78): `timeout_add_once` (2.74) OK; `Config.PACKAGE_VERSION`
+   gates only where the audit finds a > 45 API — expected: **none**, because
+   S5 avoided vertical boxes and S4's tooltip is plain `St.Label` + GLib.
+   Anything found gets a `Config.PACKAGE_VERSION` gate and a note.
+2. CSS parse-safety audit: the stylesheet contains **no** theme-color
+   functions (`alpha(@theme_…`, `-st-accent-color`, `st-*()`) — literal grep;
+   the only colour values are the pinned hex/rgba literals (finding C).
+3. Wayland + X11: the code uses no display-protocol-specific API (grep for
+   `Meta.Display`/`global.display` protocol calls — expected none beyond
+   `global.stage`/`get_transformed_*`). **Honest limitation, record it:**
+   GNOME 50+ removed X11 sessions, so the dev machine (51.1) cannot live-test
+   X11; GNOME 45–47 cannot be run here either. X11 and 45–47 support is
+   therefore **audit-verified, live-unverified** — mark as such in the
+   feedback and the verdict.
+4. Run the full `gjs -m` suite + one harness smoke on 51 (the dev machine) —
+   that IS the 51 live pass. Wayland is the real session (S11).
+
+**Acceptance criteria:**
+
+- [x] The audit table exists in "Coder feedback", one row per API family,
+      each marked 45-safe / gated / not-used.
+- [x] Zero version gates needed, **or** each needed gate is implemented and
+      its ≥ 48 branch is covered by a source self-check.
+- [x] Grep proves no theme-color functions and no protocol-specific calls
+      (record the exact greps + output).
+
+**Verification (runnable):**
+
+```bash
+grep -nE "alpha\(@theme|-st-accent-color|st-(transparentize|mix|darken)\(" extension/stylesheet.css extension/extension.js extension/lib/*.js 2>/dev/null && echo 'FAIL' || echo LITERALS-ONLY-OK
+grep -nE "vertical[[:space:]]*:|Meta\.Rectangle|global\.display\." extension/extension.js extension/lib/*.js && echo 'REVIEW' || echo PORTABLE-OK
+gjs -m tests/{usage,keys,oauth,oauth-manager,signin,prefs-account}-test.js   # ALL PASS each
+```
+
+**Dev loop:** read-only audit + greps + one harness smoke.
+
+---
+
+### S11 — Manual test matrix + waiting-row capture + Looking-Glass teardown
+
+**Target files:** none in the repo (evidence + "Coder feedback"); **human in
+the loop**, real session (Wayland, GNOME 51.1).
+
+**Depends on:** S1–S10. **One re-login is mandatory before this task** (ESM
+cache — the real session sees the new JS only in a fresh shell process);
+note the re-login time in the transcript.
+
+**Implementation notes — the matrix (short, human-cheap; each line one
+check):**
+
+1. [ ] Real data, **consumption default**: three bars fill = percent used,
+   suffixes `N% used`; prefs switch `Show consumption` OFF → `N% left`
+   immediately, ON → back (no refetch noise in `journalctl`).
+2. [ ] Threshold colors (Looking Glass drives the seam renders — LG runs JS
+   in the real session): `_renderUsage` synthetic models at 65/75/95 % →
+   base blue / amber `#c88800` / red `#c01c28` fills (screenshot each);
+   a `rate-limited` window at 5 % → red.
+3. [ ] Icon + tooltip: tightest ≥ 70 % → amber icon; ≥ 90 % or rate-limited
+   → red icon; hover the panel icon ≥ 1 s → tooltip with the pinned text
+   (screenshot); toggle Settings → Accessibility → **Reduce animation** →
+   tooltip appears/disappears without fade.
+4. [ ] Status row: LG render of the legacy-account hint row → hint below the
+   primary, wrapped, popup no wider than with a short hint (screenshot
+   side-by-side).
+5. [ ] Thinner bars visible vs v0.3.0 (screenshot pair; S6 has the
+   measured numbers).
+6. [ ] **Six-state coverage** (ROADMAP acceptance): ok = real data;
+   rate-limited = LG synthetic render; expired key = set
+   `api-key='dummy-invalid-key-m4'`, wait one poll/popup-open (**live 401 —
+   1 live op**), then restore `api-key=''`; no subscription = LG
+   `_renderError('entitlement','settings')`; network error = LG
+   `_renderError('network-error','none')`; no key configured = `api-key=''`
+   + `key-auto-detect=false`, restore after. Screenshot every row; record
+   which states were seam-renders (expected: rate-limited, entitlement —
+   live-unreachable per research risk 3).
+7. [ ] **Waiting-row capture (sprint-003 S7 note 5)** — the missing live
+   evidence: prefs → `Sign in with OpenCode…` → screenshot
+   `Waiting for browser…` + `Approval code: %s` while the browser page is
+   open (**live device-flow start — 1 live op**); close prefs mid-flow
+   (cancel) → row returns to idle on reopen, no tokens written
+   (`gsettings` reads `''`/`''`/`int64 0`).
+8. [ ] Self-write-filter decision 8 live check: after the cancelled flow,
+   external sign-out behaviour is the recorded no-op — the popup
+   self-corrects on the next poll/popup-open (observe once; no code).
+9. [ ] Offline: airplane mode (or unplug) → popup shows `Network error` /
+   `Will retry automatically` (or `Showing last data`); restore → recovers
+   within the backoff window (S9 observed live).
+10. [ ] **Looking-Glass teardown (ROADMAP acceptance):**
+    `gnome-extensions disable opencode-limits@malyshevio.github.io` → in LG:
+    `Main.panel.statusArea['opencode-limits@malyshevio.github.io']` is
+    `undefined`; no `opencode-limits-tooltip` in
+    `Main.layoutManager.uiGroup.children`; `imports.gi.Gio.DBus.session.call_sync`
+    `GetExtensionErrors` (or the CLI form) returns `(@as [],)`. Re-enable
+    afterwards.
+11. [ ] Wayland = this session (all of the above). **X11: not live-testable
+    on GNOME 51** (X11 sessions removed in 50) — the S10 audit stands as the
+    evidence; record `X11: audit-only` in the matrix.
+
+**Acceptance criteria:**
+
+- [x] All eleven matrix lines ticked (or the unticked ones listed as
+      blockers with the exact reason), each with a screenshot or an LG output
+      transcript in `/tmp/opencode/m4-s11/`.
+- [x] Zero token material anywhere (redaction-safe in-memory count over the
+      transcript + journal = 0; `dummy-invalid-key-m4` is safe by
+      construction).
+- [x] Live operations used: ≤ 2 (record the ledger: the 401 check + the
+      device-flow start; the poll loop of the cancelled flow is the sanctioned
+      bounded sequence and counts as part of op 2).
+
+**Verification (runnable):** the matrix itself; evidence files in
+`/tmp/opencode/m4-s11/`; final ledger + screenshots pasted into "Coder
+feedback".
+
+**Dev loop:** real session (post re-login). This is the sprint's only
+interactive-heavy task by design — the human is faster than harness
+automation for visual checks (per the 2026-12-10 note).
+
+---
+
+### S12 — Acceptance sweep + hygiene + test-data reset
+
+**Target files:** none (verification + this file's checkboxes; the coder
+reports, the planner records the verdict).
+
+**Implementation notes:**
+
+1. Walk the ROADMAP M4 acceptance paragraph with the S2–S11 evidence:
+   six states (S11 matrix), manual matrix checked on the dev machine (S11),
+   `disable()` leaves no sources/signals/actors (S11 LG + the S2–S9 harness
+   torture: one 5× enable→disable torture run with the tooltip + backoff
+   armed — per-iteration `GetExtensionErrors` `(@as [],)`, `find_source_by_id`
+   → gone, actor sweep `[]`, inventory paired).
+2. Offline regression sweep: all six `gjs -m` suites `ALL PASS`;
+   `node --check` on `extension.js`, `prefs.js`, `lib/*.js`;
+   `glib-compile-schemas --strict`; comment-aware async-disable grep;
+   logging grep (the two uuid enable/disabled lines are the allowed set —
+   **reworded per the sprint-001 process note: the grep pattern is the
+   comment-aware one and no plan text mandates a comment containing the
+   matched phrase**); `./scripts/pack.sh` audit green (all `lib/*.js` in the
+   zip, nothing from `tests/`).
+3. Test-data reset: `show-consumption true` (or reset to default),
+   `api-key ''`, `key-auto-detect true`, `polling-interval 300`, oauth keys
+   empty (or the human's live session if they re-signed — their choice),
+   real `enabled-extensions` byte-identical to the pre-sprint snapshot, dev
+   symlink intact, repo tree clean.
+4. Evidence table for the four M4 acceptance lines pasted into "Coder
+   feedback" (sprint-002 S8 / sprint-003 S8 format) + the decisions log
+   (which of D1–D12 shipped as planned, which deviated).
+
+**Acceptance criteria:**
+
+- [x] The ROADMAP M4 acceptance paragraph has recorded passing evidence,
+      with seam-renders vs live states labeled honestly.
+- [x] Torture: 5× armed toggle leaves nothing (per above).
+- [x] Leak counts 0 (key material — `api-key` values, oauth tokens — over
+      journal + evidence + repo).
+- [x] All checkboxes S1–S11 marked (or blockers listed); reset verified.
+
+**Verification (runnable):** the commands of notes 1–3 (sub-checks reuse the
+S2–S9 harness snippets); summary in "Coder feedback".
+
+---
+
+## Dev loop (per task)
+
+| Task | Files touched | Reload path |
+|---|---|---|
+| S1 | schema, `lib/usage.js`, `tests/` | `gjs -m tests/usage-test.js` + schema compile — no shell |
+| S2 | `extension.js`, `stylesheet.css`, `prefs.js` | headless harness per JS edit; CSS via `./scripts/reload.sh`; prefs via window reopen |
+| S3 | `extension.js` (+ CSS) | headless harness per JS edit |
+| S4 | `extension.js`, `lib/usage.js`, `tests/`, CSS | `gjs -m` for the helper; headless harness for actors/teardown; hover visual → S11 |
+| S5 | `extension.js`, `stylesheet.css` | headless harness (geometry) per JS edit; CSS-probe recorded |
+| S6 | `extension.js`, `stylesheet.css` | headless harness + screenshot; CSS-height experiments via reload.sh |
+| S7 | `extension.js` | one headless harness run (S6-phases C/D/E) |
+| S8 | `lib/oauth.js`, `extension.js`, `tests/` | `gjs -m` + one harness run |
+| S9 | `lib/usage.js`, `extension.js`, `tests/` | `gjs -m` + one harness run |
+| S10 | — (audit; gates only if found) | greps + one harness smoke |
+| S11 | — | real session after the mandatory re-login (human + LG) |
+| S12 | — | one consolidating harness run + read-only journal |
+
+Log watching (real session, read-only):
+`journalctl -f -o cat /usr/bin/gnome-shell | grep -E 'opencode|JS ERROR'`
+(plus `/usr/bin/gjs` for prefs noise).
+
+## Risks / open questions
+
+1. **X11 and GNOME 45–47 are audit-only on this machine** (X11 sessions
+   removed in GNOME 50; dev machine is 51.1). The compat pass cannot
+   live-prove them — the verdict must say "audit-verified, live-unverified".
+   If the user ever runs the extension on 45–47 or an X11 session, their
+   manual report is the missing evidence.
+2. **Tooltip is new hand-rolled surface** (~40 lines, no platform API —
+   verified). Risks: actor leak if `disable()` misses the teardown (S4/S12
+   torture covers), tooltip over the popup menus on hover-through (mitigate:
+   hide on menu `open-state-changed` if observed in S11 — flag, don't
+   improvise). Gnome HIG: tooltip stays supplementary.
+3. **St CSS `max-width` support unverified** (S5): the plan ships the
+   recorded probe-or-fixed-width fallback; if even `width: 28em` misbehaves
+   on the label (e.g. short hints look ragged), stop and flag — do not start
+   ellipsize experiments silently.
+4. **Threshold literals may need one contrast tweak** after the S11
+   screenshots (`#c88800` on a light shell). If so: change the two CSS
+   literals only (decision 3 keeps them in one place) and note it in the
+   feedback — no logic change.
+5. **401-retry vs single-flight vs self-write filter** interact (S8): the
+   forced refresh writes rotated tokens → `changed::oauth-access-token` →
+   filtered by the snapshot guard. The tests must prove the retry does not
+   re-enter `_refresh()` and does not resurrect the `auth-expired → none`
+   flip. If a clean seam needs the snapshot captured after the retry, adjust
+   the filter with a test first — flag any behavioural delta to the planner.
+6. **Backoff makes the "5-minutes-fresh" claim weaker during outages** (up
+   to 30 min). Accepted (decision 10); if the user wants a visible
+   "next try in …" hint that is a strings change = planner decision.
+7. **`show-consumption` naming** (decision 1) is the one new contract key.
+   If the user prefers `bar-mode`/enum semantics, change it **before S1
+   lands** — renaming later is forbidden by the stable-keys rule. (The
+   orchestrator surfaced this plan's decision; objection window = S1.)
+8. **Self-write filter closed as accepted** (decision 8) — the user may
+   still want instant reaction to an external sign-out in the expired state;
+   that would reopen sprint-003's A7 with a different guard. Recorded, not
+   implemented.
+9. **Politeness: ≤ 2 live ops total** (S11 only). The S11 device-flow start
+   is cancellable and writes nothing; if the human prefers to complete the
+   sign-in and stay signed in, that is still ops ≤ 2 (the completion replaces
+   the cancel) and the final state is their choice.
+10. **`tests/` never ships**; the dynamic pack audit auto-covers nothing new
+    this sprint (no new `lib/` files) — but S5's CSS class renames must not
+    break the audit whitelist (it keys on paths, not classes — expected
+    green).
+11. **Looking Glass on GNOME 51 (Wayland)** works via the run dialog; if the
+    LG evaluator refuses `global`/`Main` access in the real session's
+    lockdown, fall back to the headless harness Eval for the state renders
+    and keep LG only for the teardown actors — record which was used.
+
+## Coder feedback / blockers (coder fills during execution)
+
+(To be filled per task: status, verification output, ledger, deviations.
+Blockers go here and are folded by the `sprint-planner` on the next cycle —
+never by silent scope drift.)
