@@ -17,6 +17,11 @@
       <summary>Use API keys auto-detected from a local OpenCode installation when no key is set manually</summary>
       <description>When enabled, the extension looks for an OpenCode Go API key in a local OpenCode installation (auth.json, the local service, legacy account.json) if no key is set manually. When disabled, only the key entered in Preferences and an OpenCode session created by signing in are used.</description>
     </key>
+    <key name="show-consumption" type="b">
+      <default>true</default>
+      <summary>Show consumption (percent used) instead of remaining</summary>
+      <description>When enabled, the limit bars are filled by the percentage already used and show "N% used"; when disabled they are filled by the percentage left and show "N% left". The warning and critical thresholds always key on consumption (70% used, 90% used).</description>
+    </key>
     <key name="oauth-access-token" type="s">
       <default>''</default>
       <summary>OpenCode OAuth access token</summary>

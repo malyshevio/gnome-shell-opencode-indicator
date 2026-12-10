@@ -1,13 +1,27 @@
 // Pure usage model for the OpenCode Go /usage endpoint: parsing, formatting,
-// and response classification. No introspection imports and no output of any
-// kind, so the module runs under bare `gjs -m` (fixture tests) as well as in
-// the shell.
+// response classification, and the display helpers the popup/panel renderers
+// share. No introspection imports and no output of any kind, so the module
+// runs under bare `gjs -m` (fixture tests) as well as in the shell.
 
 // Bar track width in em; fill widths are fractions of it (M1 convention:
 // "width: 7em", with the trailing ".0" trimmed — see fillWidthStyle below).
 const TRACK_WIDTH_EM = 10;
 
 const WINDOW_KEYS = ['rolling', 'weekly', 'monthly'];
+
+// Consumption thresholds for the bar fill / panel icon colours (sprint-004
+// decision 2: hardcoded named constants, not settings — 70 % used is a
+// warning, 90 % used is critical). The level always keys on consumption
+// (`window.percent`) regardless of whether the bars display used or left.
+export const CONSUMED_WARN_PCT = 70;
+export const CONSUMED_CRIT_PCT = 90;
+
+// Display labels for the three limit windows (sprint-004 decision 5).
+const WINDOW_LABELS = {
+    rolling: '5-hour',
+    weekly: 'Weekly',
+    monthly: 'Monthly',
+};
 
 /**
  * Parse a /usage response body (JSON string or already-parsed object) into
@@ -173,4 +187,76 @@ export function statusHint(kind, source, httpStatus, hasCachedData) {
 export function fillWidthStyle(fraction) {
     const em = (fraction * TRACK_WIDTH_EM).toFixed(1).replace(/\.0$/, '');
     return `width: ${em}em`;
+}
+
+/**
+ * What one bar of the popup displays for a usage window, as
+ * {fillFraction, suffix}. `showConsumption` picks the mode (the
+ * `show-consumption` setting, default true):
+ *   consumption -> fill = percent used, suffix "<percent>% used"
+ *   remaining   -> fill = percent left (clamped 0–100), suffix "<left>% left"
+ * Numeric rendering is identical to the pre-sprint-004 suffixes: no rounding
+ * is applied, a fractional percent passes through as reported.
+ */
+export function barDisplay(window, showConsumption) {
+    const percent = window.percent;
+    if (showConsumption)
+        return {fillFraction: percent / 100, suffix: `${percent}% used`};
+    const left = remainingPercent(percent);
+    return {fillFraction: left / 100, suffix: `${left}% left`};
+}
+
+/**
+ * Colour level of a usage window: 'normal' | 'warn' | 'crit'.
+ * A `rate-limited` window is always 'crit'; otherwise the level follows
+ * consumption only — >= CONSUMED_CRIT_PCT is 'crit', >= CONSUMED_WARN_PCT is
+ * 'warn', anything below is 'normal' (display mode does not matter).
+ */
+export function consumptionLevel(window) {
+    if (window.status === 'rate-limited')
+        return 'crit';
+    if (window.percent >= CONSUMED_CRIT_PCT)
+        return 'crit';
+    if (window.percent >= CONSUMED_WARN_PCT)
+        return 'warn';
+    return 'normal';
+}
+
+/**
+ * The window that is closest to its limit, as
+ * {key, label, percent, status, resetsAt} — the highest `percent` wins, a
+ * `rate-limited` window outranks any non-rate-limited one, and ties go to the
+ * shorter window (iteration order rolling -> weekly -> monthly). Returns null
+ * for a missing model or one without a single usable window.
+ */
+export function tightestWindow(model) {
+    if (model === null || typeof model !== 'object')
+        return null;
+    let best = null;
+    for (const key of WINDOW_KEYS) {
+        const w = model[key];
+        if (w === null || typeof w !== 'object')
+            continue;
+        if (best === null || outranks(w, best)) {
+            best = {
+                key,
+                label: WINDOW_LABELS[key],
+                percent: w.percent,
+                status: w.status,
+                resetsAt: w.resetsAt,
+            };
+        }
+    }
+    return best;
+}
+
+// A rate-limited window outranks a non-rate-limited one; within the same
+// rate-limited-ness the higher consumption wins. Strict ">" keeps the first
+// (shorter) window on a tie.
+function outranks(candidate, current) {
+    const candidateLimited = candidate.status === 'rate-limited';
+    const currentLimited = current.status === 'rate-limited';
+    if (candidateLimited !== currentLimited)
+        return candidateLimited;
+    return candidate.percent > current.percent;
 }

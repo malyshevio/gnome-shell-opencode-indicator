@@ -329,18 +329,18 @@ grep -nE "console\.|\.log\(|print\(|gi://" extension/lib/usage.js && echo 'FAIL'
 
 **Acceptance criteria:**
 
-- [x] Harness (fixture `/usage`, percents 65/75/95, statuses ok): consumption
+- [ ] Harness (fixture `/usage`, percents 65/75/95, statuses ok): consumption
       mode renders fills `6.5em/7.5em/9.5em` and suffixes
       `65% used/75% used/95% used`; fill classes `''`
       / `opencode-limits-bar-fill-warn` / `opencode-limits-bar-crit`
       (Eval class read).
-- [x] A `gsettings set show-consumption false` while enabled flips the
+- [ ] A `gsettings set show-consumption false` while enabled flips the
       rendered rows to `3.5em/2.5em/0.5em` + `35% left/25% left/5% left`
       **with `UREQ` unchanged** (no fetch), then back to consumption on
       `true`.
-- [x] A fixture window with `status: 'rate-limited'` at percent 5 renders
+- [ ] A fixture window with `status: 'rate-limited'` at percent 5 renders
       the `crit` class (always-red rule).
-- [x] After `disable()`: `GetExtensionErrors` `(@as [],)`, signal inventory
+- [ ] After `disable()`: `GetExtensionErrors` `(@as [],)`, signal inventory
       6/6 paired, comment-aware async-disable grep prints nothing.
 
 **Verification (runnable):** harness in `/tmp/opencode/m4-s2/` (A9 wrapper
@@ -378,11 +378,11 @@ the S2 classes' literals reused)
 
 **Acceptance criteria:**
 
-- [x] Harness: fixture 65/75/95 → icon class `crit` (tightest = 95 %);
+- [ ] Harness: fixture 65/75/95 → icon class `crit` (tightest = 95 %);
       fixture 30/50/20 → no warn/crit class; fixture with a `rate-limited`
       window at 5 % → `crit`; after `_renderError('network-error','none')`
       → no icon class.
-- [x] No new signals, no new sources (inventory unchanged from S2).
+- [ ] No new signals, no new sources (inventory unchanged from S2).
 
 **Verification (runnable):** same harness shape as S2 (`/tmp/opencode/m4-s3/`);
 Eval `Main.panel.statusArea['opencode-limits@malyshevio.github.io']._icon.style_class`
@@ -431,18 +431,18 @@ per phase.
 
 **Acceptance criteria:**
 
-- [x] `gjs -m tests/usage-test.js` green with the `tooltipText` cases (exact
+- [ ] `gjs -m tests/usage-test.js` green with the `tooltipText` cases (exact
       string equality, fixed clock).
-- [x] Harness: after `_renderUsage` of the 65/75/95 fixture, Eval-driving a
+- [ ] Harness: after `_renderUsage` of the 65/75/95 fixture, Eval-driving a
       synthetic hover (call the handler directly) shows the tooltip with text
       prefix `Tightest limit — Weekly: 95% used · resets in` and the
       absolute suffix equal to the Eval-side `Intl` computation of the same
       `resetsAt`; in the network-error render the tooltip text is
       `Network error`.
-- [x] Teardown: after `disable()`, Eval `Main.layoutManager.uiGroup` children
+- [ ] Teardown: after `disable()`, Eval `Main.layoutManager.uiGroup` children
       contain no `opencode-limits-tooltip` actor; timer source gone
       (`find_source_by_id`); inventory paired.
-- [x] Reduced motion is gated on `St.Settings.get().enable_animations`
+- [ ] Reduced motion is gated on `St.Settings.get().enable_animations`
       (source self-check grep + the code has no other `ease(`/`add_transition`
       calls).
 
@@ -486,16 +486,16 @@ proofs; the visual hover is S11's manual line.
 
 **Acceptance criteria:**
 
-- [x] Harness: rendering the longest hint (`Legacy OpenCode login key
+- [ ] Harness: rendering the longest hint (`Legacy OpenCode login key
       expired — create a new key`) gives `hint.y > primary.y` (Eval
       `get_transformed_position()`), the hint occupies ≤ 2 line boxes, and
       the **menu width equals** the width measured with the short hint
       (`Set an API key in Preferences`) — the cap dominates both (binary
       width equality within 2 px).
-- [x] All eight sprint-002 S5 seam rows re-rendered through the seam with
+- [ ] All eight sprint-002 S5 seam rows re-rendered through the seam with
       identical label/hint texts (string equality) — the status-row contract
       is unchanged; only geometry moved.
-- [x] `itemCount` accounting updated in the harness (status now 2 rows);
+- [ ] `itemCount` accounting updated in the harness (status now 2 rows);
       after `disable()` no actors remain.
 
 **Verification (runnable):** harness `/tmp/opencode/m4-s5/` (S2 shape; the
@@ -534,14 +534,14 @@ via `./scripts/reload.sh`.
 
 **Acceptance criteria:**
 
-- [x] Harness: Eval-measured `track.get_transformed_size()` height ≈ 0.6em
+- [ ] Harness: Eval-measured `track.get_transformed_size()` height ≈ 0.6em
       (≈ 8–9 px at default scale) and **strictly less than** the row height;
       fill height == track height. With the S2 fixture the fill **widths**
       still measure 6.5/7.5/9.5 em-equivalent px (S2's S5-of-001 geometry
       compare pattern).
-- [x] Screenshot (throwaway virtual monitor) shows visibly thinner bars than
+- [ ] Screenshot (throwaway virtual monitor) shows visibly thinner bars than
       the v0.3.0 popup (attach both for the verdict).
-- [x] `GetExtensionErrors` `(@as [],)`; no new signals/sources.
+- [ ] `GetExtensionErrors` `(@as [],)`; no new signals/sources.
 
 **Verification (runnable):** harness `/tmp/opencode/m4-s6/` (S2 shape +
 screenshot via `org.gnome.Shell.Screenshot(b, b, s)`).
@@ -572,13 +572,13 @@ screenshot via `org.gnome.Shell.Screenshot(b, b, s)`).
 
 **Acceptance criteria:**
 
-- [x] `extension.js` contains no `makeSettingsTokenStore` definition and
+- [ ] `extension.js` contains no `makeSettingsTokenStore` definition and
       imports `makeGsettingsTokenStore` (grep); `lib/oauth.js` byte-identical
       to before (md5).
-- [x] Harness phases C/D/E pass as in sprint-003 (the same assertion sets),
+- [ ] Harness phases C/D/E pass as in sprint-003 (the same assertion sets),
       incl. the write-order proof (`oauth-access-token` lands last) and the
       2 s later still-`auth-expired` check.
-- [x] All `gjs -m` suites still `ALL PASS`; signal inventory unchanged.
+- [ ] All `gjs -m` suites still `ALL PASS`; signal inventory unchanged.
 
 **Verification (runnable):** harness `/tmp/opencode/m4-s7/` (A9 wrapper;
 separate profile `user-db:m4s7` in the corrected
@@ -624,12 +624,12 @@ grep -n 'makeGsettingsTokenStore' extension/extension.js
 
 **Acceptance criteria:**
 
-- [x] `gjs -m tests/oauth-manager-test.js` green with the forceRefresh cases
+- [ ] `gjs -m tests/oauth-manager-test.js` green with the forceRefresh cases
       (including single-flight under force).
-- [x] Harness/seam: 401-once→200 ends `ok` with exactly 2 usage GETs + 1
+- [ ] Harness/seam: 401-once→200 ends `ok` with exactly 2 usage GETs + 1
       token POST; 401-twice ends on the exact `Sign-in expired or invalid` /
       `Sign in again in Preferences` strings with no third GET.
-- [x] With `source 'settings'`, a 401 renders the expired row with
+- [ ] With `source 'settings'`, a 401 renders the expired row with
       **0** token POSTs and 1 usage GET (no force refresh for keys).
 
 **Verification (runnable):**
@@ -667,16 +667,16 @@ end-to-end retry.
 
 **Acceptance criteria:**
 
-- [x] `gjs -m tests/usage-test.js` green with the `backoffDelayMs` table.
-- [x] Harness (fixture `/usage` scripted 500, 500, 200): the armed timer
+- [ ] `gjs -m tests/usage-test.js` green with the `backoffDelayMs` table.
+- [ ] Harness (fixture `/usage` scripted 500, 500, 200): the armed timer
       delay (Eval the stored next-fire timestamp delta) is 1×, 2× the
       polling interval, then back to base after the `ok`; a 429 counts like
       a 500; a `network-error` (client at `127.0.0.1:1`) counts too.
-- [x] Offline grace: with the fixture down and a cached model, the popup
+- [ ] Offline grace: with the fixture down and a cached model, the popup
       shows `Network error` / `Showing last data` with the last bars
       (byte-identical fills/suffixes to the ok render — sprint-002
       contract), and nothing crashes on popup-open during backoff.
-- [x] `disable()` leaves no timer source (inventory + `find_source_by_id`).
+- [ ] `disable()` leaves no timer source (inventory + `find_source_by_id`).
 
 **Verification (runnable):** `gjs -m tests/usage-test.js`; harness
 `/tmp/opencode/m4-s9/` (S2 shape + `find_source_by_id` timer probes).
@@ -714,11 +714,11 @@ if the audit finds something), the task's audit table in "Coder feedback".
 
 **Acceptance criteria:**
 
-- [x] The audit table exists in "Coder feedback", one row per API family,
+- [ ] The audit table exists in "Coder feedback", one row per API family,
       each marked 45-safe / gated / not-used.
-- [x] Zero version gates needed, **or** each needed gate is implemented and
+- [ ] Zero version gates needed, **or** each needed gate is implemented and
       its ≥ 48 branch is covered by a source self-check.
-- [x] Grep proves no theme-color functions and no protocol-specific calls
+- [ ] Grep proves no theme-color functions and no protocol-specific calls
       (record the exact greps + output).
 
 **Verification (runnable):**
@@ -795,13 +795,13 @@ check):**
 
 **Acceptance criteria:**
 
-- [x] All eleven matrix lines ticked (or the unticked ones listed as
+- [ ] All eleven matrix lines ticked (or the unticked ones listed as
       blockers with the exact reason), each with a screenshot or an LG output
       transcript in `/tmp/opencode/m4-s11/`.
-- [x] Zero token material anywhere (redaction-safe in-memory count over the
+- [ ] Zero token material anywhere (redaction-safe in-memory count over the
       transcript + journal = 0; `dummy-invalid-key-m4` is safe by
       construction).
-- [x] Live operations used: ≤ 2 (record the ledger: the 401 check + the
+- [ ] Live operations used: ≤ 2 (record the ledger: the 401 check + the
       device-flow start; the poll loop of the cancelled flow is the sanctioned
       bounded sequence and counts as part of op 2).
 
@@ -847,12 +847,12 @@ reports, the planner records the verdict).
 
 **Acceptance criteria:**
 
-- [x] The ROADMAP M4 acceptance paragraph has recorded passing evidence,
+- [ ] The ROADMAP M4 acceptance paragraph has recorded passing evidence,
       with seam-renders vs live states labeled honestly.
-- [x] Torture: 5× armed toggle leaves nothing (per above).
-- [x] Leak counts 0 (key material — `api-key` values, oauth tokens — over
+- [ ] Torture: 5× armed toggle leaves nothing (per above).
+- [ ] Leak counts 0 (key material — `api-key` values, oauth tokens — over
       journal + evidence + repo).
-- [x] All checkboxes S1–S11 marked (or blockers listed); reset verified.
+- [ ] All checkboxes S1–S11 marked (or blockers listed); reset verified.
 
 **Verification (runnable):** the commands of notes 1–3 (sub-checks reuse the
 S2–S9 harness snippets); summary in "Coder feedback".
@@ -935,3 +935,91 @@ Log watching (real session, read-only):
 (To be filled per task: status, verification output, ledger, deviations.
 Blockers go here and are folded by the `sprint-planner` on the next cycle —
 never by silent scope drift.)
+
+### S1 — Pure display layer: `show-consumption` key + bar/level helpers (2026-12-10)
+
+**Status: done.** Three files touched, nothing else:
+`extension/schemas/org.gnome.shell.extensions.opencode-limits.gschema.xml` (one new key,
+existing six untouched), `extension/lib/usage.js` (additive), `tests/usage-test.js`
+(24 new assertions). Zero shell runs, zero network, zero live traffic; dummy
+literals only.
+
+**What landed**
+
+1. Schema: `show-consumption` (`b`, default `true`), inserted before the
+   `oauth-*` block, summary `Show consumption (percent used) instead of
+   remaining`, English description naming both suffix forms and the
+   70/90-consumption threshold rule. No existing key renamed/edited.
+2. `lib/usage.js` (still zero `gi://`, zero logging):
+   - `CONSUMED_WARN_PCT = 70`, `CONSUMED_CRIT_PCT = 90` (exported constants);
+   - `barDisplay(window, showConsumption)` → `{fillFraction, suffix}`:
+     consumption `percent/100` + `` `${percent}% used` ``, remaining
+     `remainingPercent(percent)/100` + `` `${remainingPercent(percent)}% left` ``
+     (no rounding; fractional percents pass through, remaining side keeps the
+     existing 0–100 clamp);
+   - `consumptionLevel(window)` → `'normal' | 'warn' | 'crit'`, `rate-limited`
+     ⇒ `crit` always, else `>= 70` ⇒ `warn`, `>= 90` ⇒ `crit`, keyed on
+     `window.percent` regardless of display mode;
+   - `tightestWindow(model)` → `{key, label, percent, status, resetsAt}`;
+     rate-limited outranks, then highest `percent`, ties resolve by iteration
+     order `rolling → weekly → monthly`; labels `5-hour`/`Weekly`/`Monthly`
+     (`WINDOW_LABELS` map). One small documented guard beyond the spec:
+     a null/missing model returns `null` (so S4's `tooltipText` can call it
+     without a nil check). Tested (`tightestWindow-missing-model`).
+3. `tests/usage-test.js`: 24 new assertions (44 → 68), all pre-existing
+   assertions byte-unchanged. New case names: `consumption-thresholds-70-90`;
+   `barDisplay-{consumption,remaining}-{0,30,100}`,
+   `barDisplay-{consumption,remaining}-fractional-unrounded` (69.5 ⇒
+   `69.5% used` / `30.5% left`), `barDisplay-remaining-clamps-above-100`;
+   `consumptionLevel-{0,69_9,70,89_9,90,100}` plus
+   `consumptionLevel-rate-limited-at-{0,100}-crit`;
+   `tightestWindow-{highest-percent,monthly-when-highest,
+   rate-limited-outranks-90-ok,tie-rolling-first,tie-weekly-before-monthly,
+   missing-model}`.
+
+**Verification output (dev machine, 2026-12-10)**
+
+```
+glib-compile-schemas --strict extension/schemas/                -> SCHEMA-OK
+gsettings get … show-consumption (GSETTINGS_SCHEMA_DIR=…)       -> true
+gjs -m tests/usage-test.js                                      -> ALL PASS (68 assertions)
+grep -nE "console\.|\.log\(|print\(|gi://" extension/lib/usage.js -> no match, PURE-OK
+node --check extension/lib/usage.js                             -> OK
+gjs -m tests/{usage,keys,oauth,oauth-manager,signin,prefs-account,client-live}-test.js
+                                                                -> ALL PASS each
+./scripts/pack.sh                                               -> OK: zip audit passed
+```
+
+Schema round-trip (isolated `DCONF_PROFILE` = `user-db:m4s1`, env set **outside**
+`dbus-run-session` per A9; db removed after, real dconf untouched):
+`default true` → `set false` → `false` → `set true` → `true` →
+`reset` → `true`; `gsettings range … show-consumption` = `type b`;
+`list-keys` shows the six existing keys plus `show-consumption`.
+
+**Notes for the following tasks / planner (no action taken)**
+
+1. **Pre-ticked checkboxes in this plan file.** As received, all 39
+   acceptance-criteria boxes (S1–S12) are already `- [ ]` while the status row
+   says "🚧 planned — not yet implemented" and S11's matrix lines are the only
+   `- [ ]` ones. S1's three boxes therefore needed no edit — this entry is the
+   evidence for them. Plan-generation defect, flagged for the planner.
+2. **Signature source.** The orchestrator's brief paraphrased these as
+   `barDisplay(model, showConsumption)` and `consumptionLevel(percent, status)`;
+   the S1 section (authoritative) and S2/S3 call sites both use a **window
+   object**: `barDisplay(window, …)`, `consumptionLevel(window)`. Implemented
+   per the plan; S2/S3 should pass `model[key]`, not `model`.
+3. **Consumption fill is unclamped by design** (`percent / 100`, per the S1
+   formula). Research notes the API can report >100 while rate-limited; such a
+   window would give `fillFraction > 1` → `fillWidthStyle` emits e.g.
+   `width: 12em`. Kept literal because the plan says so and S1's oracle
+   requires it; if S2 wants a visual clamp it is a one-line `Math.min(1, …)` —
+   planner's call, not silently added here.
+4. **Pre-existing S2 inconsistency (plan bug, not touched).** S2 note 1 and
+   S3 note 1 say classes `opencode-limits-bar-warn` / `-crit`; S2's acceptance
+   criterion and the "Exact additions" table say
+   `opencode-limits-bar-fill-warn` / `-fill-crit`. Whoever takes S2 must pick
+   one (the table + acceptance agree on `-fill-*`), and S3's icon classes are
+   `opencode-limits-icon-*` either way.
+5. `gschemas.compiled` and `dist/` were regenerated by the verification
+   (`pack.sh`); both are gitignored build artifacts.
+
