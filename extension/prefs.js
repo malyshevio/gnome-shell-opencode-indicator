@@ -20,6 +20,13 @@ export default class OpenCodeLimitsPreferences extends ExtensionPreferences {
         settings.bind('api-key', keyRow, 'text', Gio.SettingsBindFlags.DEFAULT);
         keyGroup.add(keyRow);
 
+        const autoDetectRow = new Adw.SwitchRow({
+            title: 'Auto-detect API key',
+            subtitle: 'Use a key from a local OpenCode installation when no key is set manually.',
+        });
+        settings.bind('key-auto-detect', autoDetectRow, 'active', Gio.SettingsBindFlags.DEFAULT);
+        keyGroup.add(autoDetectRow);
+
         const pollingGroup = new Adw.PreferencesGroup({
             title: 'Polling',
         });

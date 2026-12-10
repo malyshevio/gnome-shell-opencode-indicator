@@ -31,3 +31,18 @@
 .opencode-limits-status-limited {
     background-color: #c01c28;
 }
+
+/* Error-state status row above the usage bars. The row itself only adds a
+ * little vertical padding; the primary label carries the error color and the
+ * hint stays dimmed. Hex/rgba literals only (see S5 finding C). */
+.opencode-limits-status-row {
+    padding: 0.4em 0;
+}
+
+.opencode-limits-status-row-error {
+    color: #c01c28;
+}
+
+.opencode-limits-status-row-hint {
+    color: rgba(128, 128, 128, 1);
+}

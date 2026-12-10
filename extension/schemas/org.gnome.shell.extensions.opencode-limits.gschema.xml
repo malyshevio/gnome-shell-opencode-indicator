@@ -12,5 +12,10 @@
       <summary>Polling interval in seconds</summary>
       <description>How often to query the OpenCode Go usage limits, in seconds. Must be between 60 (one minute) and 3600; the default is 300 (five minutes).</description>
     </key>
+    <key name="key-auto-detect" type="b">
+      <default>true</default>
+      <summary>Use API keys auto-detected from a local OpenCode installation when no key is set manually</summary>
+      <description>When enabled, the extension looks for an OpenCode Go API key in a local OpenCode installation (auth.json, the local service, legacy account.json) if no key is set manually. When disabled, only the key entered in Preferences is used.</description>
+    </key>
   </schema>
 </schemalist>

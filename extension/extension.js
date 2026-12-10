@@ -11,7 +11,12 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 import {UsageClient} from './lib/client.js';
 import {resolveKey} from './lib/keys.js';
-import {fillWidthStyle, formatCountdown, remainingPercent} from './lib/usage.js';
+import {
+    fillWidthStyle,
+    formatCountdown,
+    remainingPercent,
+    statusHint,
+} from './lib/usage.js';
 
 // API window names in popup order, with the display titles from M1.
 const WINDOWS = [
@@ -19,6 +24,18 @@ const WINDOWS = [
     {key: 'weekly', title: 'Weekly'},
     {key: 'monthly', title: 'Monthly'},
 ];
+
+// Primary status-row labels per error state (exact strings from the sprint
+// plan; the matching hints come from usage.statusHint). Unknown states fall
+// back to the generic service-error label.
+const STATUS_LABELS = {
+    'none': 'No API key configured',
+    'auth-expired': 'Key expired or invalid',
+    'entitlement': 'OpenCode Go subscription required',
+    'network-error': 'Network error',
+    'http-error': 'Service error',
+    'bad-payload': 'Unexpected server response',
+};
 
 // GLib-backed readFile seam for the key resolver: file text or null.
 function readTextFile(path) {
@@ -30,9 +47,10 @@ function readTextFile(path) {
     }
 }
 
-// The key-auto-detect schema key lands with S5; while it is absent the setting
-// must read as ON. GLib's get_boolean on a missing key silently returns false,
-// which would disable auto-detection instead of trusting the default.
+// Auto-detect is on unless the user explicitly turned it off. The schema
+// existence check keeps a stale installed schema from silently disabling the
+// resolver: GLib's get_boolean on a missing key returns false, which would
+// mean "off" instead of the intended default.
 function autoDetectEnabled(settings) {
     try {
         if (!settings.settings_schema.has_key('key-auto-detect'))
@@ -55,6 +73,9 @@ export default class OpenCodeLimitsExtension extends Extension {
         this._lastFetchAt = 0;
         this._fetchCount = 0;
         this._state = {kind: 'loading', source: 'none'};
+        this._statusRow = null;
+        this._statusPrimary = null;
+        this._statusHint = null;
 
         this._indicator = new PanelMenu.Button(0.0, 'OpenCode Limits', false);
         this._indicator.add_child(new St.Icon({
@@ -65,7 +86,8 @@ export default class OpenCodeLimitsExtension extends Extension {
         // Render seams callable from the unsafe-mode Eval harness (Eval code
         // cannot import modules, so the indicator carries the entry points).
         this._indicator._renderUsage = model => this._renderUsage(model);
-        this._indicator._renderError = (kind, source) => this._renderError(kind, source);
+        this._indicator._renderError = (kind, source, httpStatus) =>
+            this._renderError(kind, source, httpStatus);
 
         this._indicator._barFills = [];
         this._indicator._barSuffixes = [];
@@ -128,6 +150,9 @@ export default class OpenCodeLimitsExtension extends Extension {
         this._lastFetchAt = 0;
         this._fetchCount = 0;
         this._state = {kind: 'loading', source: 'none'};
+        this._statusRow = null;
+        this._statusPrimary = null;
+        this._statusHint = null;
 
         if (this._indicator) {
             this._indicator.destroy();
@@ -174,12 +199,12 @@ export default class OpenCodeLimitsExtension extends Extension {
         if (result.kind === 'ok')
             this._renderUsage(result.usage, source);
         else
-            this._renderError(result.kind, source);
+            this._renderError(result.kind, source, result.httpStatus);
     }
 
     // Render a parsed usage model: remaining fraction per bar (percent is
     // used, so remaining = 100 - percent), suffix label, reset countdown and
-    // the status color class.
+    // the status color class. Any error status row is hidden again.
     _renderUsage(model, source = 'none') {
         if (!this._indicator)
             return;
@@ -199,18 +224,25 @@ export default class OpenCodeLimitsExtension extends Extension {
                 `resets in ${formatCountdown(window.resetsAt, Date.now())}`);
         }
 
+        if (this._statusRow)
+            this._statusRow.visible = false;
+
         this._lastModel = model;
         this._state = {kind: 'ok', source};
         this._syncDebug();
     }
 
-    // Error states: keep the last bars when a fetch ever succeeded, otherwise
-    // zero them. Never leave a partial mix (S5 builds the status row on top).
-    _renderError(kind, source = 'none') {
+    // Error states: show the status row (primary label + hint) above the bars
+    // and keep-or-zero the bar data. Bars are kept only when a previous fetch
+    // succeeded (countdown keeps rendering); otherwise they are zeroed. The
+    // two are never mixed.
+    _renderError(kind, source = 'none', httpStatus) {
         if (!this._indicator)
             return;
 
-        if (!this._lastModel) {
+        const hasCachedData = this._lastModel !== null;
+
+        if (!hasCachedData) {
             for (const row of this._rows) {
                 row.fill.style = fillWidthStyle(0);
                 row.fill.set_style_class_name('opencode-limits-bar-fill');
@@ -219,8 +251,44 @@ export default class OpenCodeLimitsExtension extends Extension {
             }
         }
 
+        const row = this._ensureStatusRow();
+        const hint = statusHint(kind, source, httpStatus, hasCachedData);
+        this._statusPrimary.set_text(STATUS_LABELS[kind] ?? 'Service error');
+        this._statusHint.set_text(hint);
+        this._statusHint.visible = hint !== '';
+        row.visible = true;
+
         this._state = {kind, source};
         this._syncDebug();
+    }
+
+    // The status row is created on first use and reused; it sits at position 0
+    // so it renders above the three bar rows.
+    _ensureStatusRow() {
+        if (this._statusRow)
+            return this._statusRow;
+
+        const row = new PopupMenu.PopupBaseMenuItem({reactive: false});
+        row.add_style_class_name('opencode-limits-status-row');
+        const primary = new St.Label({
+            text: '',
+            style_class: 'opencode-limits-status-row-error',
+        });
+        const hint = new St.Label({
+            text: '',
+            style_class: 'opencode-limits-status-row-hint',
+        });
+        row.add_child(primary);
+        row.add_child(hint);
+        this._indicator.menu.addMenuItem(row, 0);
+
+        this._statusRow = row;
+        this._statusPrimary = primary;
+        this._statusHint = hint;
+        this._indicator._statusRow = row;
+        this._indicator._statusPrimary = primary;
+        this._indicator._statusHint = hint;
+        return row;
     }
 
     // Debug mirrors on the indicator for the headless Eval harness; they die

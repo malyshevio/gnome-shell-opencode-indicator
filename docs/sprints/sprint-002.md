@@ -678,23 +678,23 @@ distinct live fill lengths. Usage percents may appear in evidence.
 
 **Acceptance criteria:**
 
-- [ ] `glib-compile-schemas --strict extension/schemas/` exits 0 and
+- [x] `glib-compile-schemas --strict extension/schemas/` exits 0 and
       `key-auto-detect` reads back `true` via `gsettings` CLI.
-- [ ] Eval seam test (headless harness): for each of the 7 table states
+- [x] Eval seam test (headless harness): for each of the 7 table states
       (incl. both `auth-expired` hint variants and both `network-error`
       variants), `ind._renderError(kind, source)` renders the exact primary
       and hint label texts (compare strings) and the status row is visible;
       `ind._renderUsage(lastModel)` afterwards hides the status row and
       restores bars.
-- [ ] Live end-to-end 401: `api-key` = `dummy-invalid-key-m2` (safe literal)
+- [x] Live end-to-end 401: `api-key` = `dummy-invalid-key-m2` (safe literal)
       + auto-detect on → after refresh the popup shows primary
       `Key expired or invalid` (the real 401 flowed through client +
       classify + render; `._state.kind === 'auth-expired'`).
-- [ ] Live end-to-end no-key: `api-key` = `''`, `key-auto-detect` = `false`
+- [x] Live end-to-end no-key: `api-key` = `''`, `key-auto-detect` = `false`
       → primary `No API key configured` and zeroed bars, `._state.kind ===
       'none'`; restoring `key-auto-detect` = `true` returns to `ok` bars
       after a refresh.
-- [ ] No `JS ERROR`, `GetExtensionErrors` `(@as [],)`, no key material in
+- [x] No `JS ERROR`, `GetExtensionErrors` `(@as [],)`, no key material in
       logs (the dummy literal grep: 0 hits in journal outside
       `gsettings-raw:` echoes).
 
@@ -1268,7 +1268,104 @@ Log watching throughout (real session, read-only):
   comment-aware `async disable` grep prints nothing (sync disable), no key /
   Authorization / password anywhere in a log path — only the two
   `enabled`/`disabled` lines.
-- S5: _pending_
+- S5: done. Error/no-key states + status row + the `key-auto-detect` schema
+  key. **Code:** (1) schema adds `key-auto-detect` (`b`, default `true`,
+  ratified), recompiled with `--strict`; (2) `extension.js`: local
+  `STATUS_LABELS` map (exact primary strings), `_renderError(kind, source,
+  httpStatus)` now lazily creates/reuses the status row
+  (`PopupMenu.PopupBaseMenuItem({reactive:false})` + primary/hint
+  `St.Label`s, classes `opencode-limits-status-row`/`-error`/`-hint`,
+  inserted at menu position 0 above the bars, `visible = false` on
+  `_renderUsage`), composes the hint via `usage.statusHint(kind, source,
+  httpStatus, hasCachedData)`, and finalizes keep-or-zero: any error with
+  `_lastModel` keeps the last bars (a `network-error` then shows
+  `Showing last data`; `http-error` keeps `HTTP <code>`), otherwise fills
+  `width: 0em` + suffix/countdown `–`; `_refresh` forwards the client's
+  `httpStatus`; seam is `_renderError(kind, source, httpStatus)`; debug
+  handles `ind._statusRow/_statusPrimary/_statusHint` added; (3) `prefs.js`:
+  `Adw.SwitchRow` "Auto-detect API key" bound to `key-auto-detect`
+  (`active`, `DEFAULT`); (4) `stylesheet.css`: status-row padding, primary
+  `#c01c28`, hint `rgba(128,128,128,1)` (literals only). **Verification
+  (throwaway headless fresh-process harness, `/tmp/opencode/s5/`, final green
+  run against the final tree after two harness iterations; user session
+  untouched):**
+  (1) schema: `glib-compile-schemas --strict` → SCHEMA-OK,
+  `gsettings get key-auto-detect` → `true`; round-trip false→true and
+  `dconf read` → `true`. (2) Pure regressions: `tests/usage-test.js` and
+  `tests/keys-test.js` `ALL PASS`; `keys-test --live` →
+  `source=auth-json keylen=51`; new real-dir probe
+  (`autodetect-off-live.mjs`, read-only, prints source/keylen only):
+  `PASS autodetect-off-real-dirs source=none keylen=0 fetches=0` and
+  `PASS autodetect-on-real-dirs source=auth-json keylen=51` — OFF really
+  skips auth.json/service/account.json with real dirs. (3) Eval seam test,
+  all 8 table rows exact (`s5-seam.json`, asserted by `assert-seam.py`):
+  none → `No API key configured` / `Set an API key in Preferences`;
+  auth-expired/settings → `Key expired or invalid` / `Create a new key in
+  the OpenCode Console`; auth-expired/account-json → same primary /
+  `Legacy OpenCode login key expired — create a new key` (em dash exact);
+  entitlement → `OpenCode Go subscription required` / empty;
+  http-error(403) → `Service error` / `HTTP 403`; bad-payload →
+  `Unexpected server response` / empty; network-error no cache →
+  `Network error` / `Will retry automatically`; network-error cached (after
+  `_renderUsage`) → `Network error` / `Showing last data` with bars,
+  suffixes and countdowns byte-identical to the ok render. Every error
+  snapshot: row visible at menu index 0 (`statusIsFirst`), itemCount 5,
+  zeroed bars (`width: 0em`, `–`, `–`); `_renderUsage(lastModel)` →
+  `rowVisible=false` with the previous bars restored (screenshot
+  `s5-ok-restored.png`). (4) Live end-to-end 401 with
+  `api-key=dummy-invalid-key-m2` + auto-detect on → `_state
+  {kind:"auth-expired", source:"settings"}`, primary `Key expired or
+  invalid`, generic hint, zeroed bars, `_fetchCount=1` (screenshot
+  `s5-auth-expired.png`). (5) Local fixture-server phases (two `gjs`
+  Soup servers on 127.0.0.1 ephemeral ports, client base URL injected via
+  Eval — test-only, no production change; only the dummy key is on the
+  wire): 500 body → `http-error` / `Service error` + `HTTP 500`
+  (`s5-http-error.png`); 200 junk body → `bad-payload` / `Unexpected server
+  response` + empty hint (`s5-bad-payload.png`); `127.0.0.1:1` →
+  `network-error` / `Network error` + `Will retry automatically`
+  (`s5-network-error.png`), all with zeroed bars. (6) Live no-key:
+  `api-key=''`, `key-auto-detect=false` → `_state {kind:"none",
+  source:"none"}`, `_fetchCount=0` (no network at all), primary
+  `No API key configured`, hint `Set an API key in Preferences`, zeroed
+  bars (screenshot `s5-none.png`); restoring auto-detect true + re-enable →
+  `ok`, fetchCount 1, fills `10em/5em/2.5em`, suffixes
+  `100%/50%/25% left`, no status row. (7) Prefs: `gnome-extensions prefs`
+  opens the window on the nested monitor, `s5-prefs.png` shows the
+  "Auto-detect API key" `Adw.SwitchRow` in the ON position (bound to the
+  true setting; the bind line is in the static grep) + hint; window closes
+  cleanly (`prefs-exit=0`; the a11y-registry warning in its log is the
+  headless environment, not the extension). (8) Hygiene:
+  `GetExtensionErrors` `(@as [],)` while enabled and after disable,
+  `statusArea` `undefined` after disable, shell log `JS ERROR` count 0,
+  `opencode-limits` lines 8 (enable/disable pairs + fixture phases),
+  redaction-safe leak count `patterns=4 hits=0`, dummy literal in journal
+  and harness logs 0; `Gtk|Adw|vertical` in `extension.js` 0, comment-aware
+  `async disable` grep empty. (9) Packaging: `./scripts/pack.sh` →
+  `OK: zip audit passed`; plain `gnome-extensions pack extension/` exits 0
+  (zip without `lib/`, the accepted M2 behaviour). Settings restored:
+  `api-key` empty, `key-auto-detect=true`, `polling-interval=300`.
+  **Notes for the planner (nothing blocking):** (a) `_renderError` gained
+  the optional third argument `httpStatus` (needed for the exact
+  `HTTP ${code}` hint); the documented Eval seam remains
+  `_renderError(kind, source)` for the rows that need no code, and
+  `_renderUsage` stays model-only (so a seam-driven restore records source
+  `none`; live renders record `auth-json`). (b) Hidden status row keeps its
+  last label text (it is always rewritten before being shown again) — no
+  stale text can ever be displayed. (c) For the error row the primary and
+  hint sit side by side, so long states widen the popup (readable in the
+  screenshots; per-your-note polish/theming stays M4). (d) keep-or-zero is
+  global (`_lastModel` ⇒ keep), with `Showing last data` only on
+  `network-error` per `statusHint`; `http-error` keeps bars but still shows
+  `HTTP <code>` — matches note 2. (e) End-to-end entitlement remains
+  unreachable live (research risk 3), verified at the seam + S1
+  classification; no attempt to fake a 403 was made. (f) Politeness: 3 live
+  `/usage` requests total (initial ok, 401, restored ok); none/http/
+  bad-payload/fixture phases made zero `opencode.ai` traffic. (g) Harness
+  gotcha for S6/S8: `gdbus` applies backslash escapes to `org.gnome.Shell.Eval`
+  arguments, so an Eval payload may not contain `\u`/`\x` literals (the JS
+  engine then reports "malformed Unicode character escape sequence"). Build
+  escaped JSON with `String.fromCharCode(92)` — `/tmp/opencode/s5/eval-*.js`
+  and `unwrap.py` are reusable.
 - S6: _pending_
 - S7: _pending_
 - S8: _pending_
