@@ -1,5 +1,5 @@
 // Preferences window (GTK4/libadwaita): the signed-in account row, the manual
-// API key and the polling interval.
+// API key, the polling interval and the display mode switch.
 //
 // The sign-in flow runs HERE, not in the shell (sprint-003 design decision 2):
 // the prefs process requests the device code, opens the browser and polls, then
@@ -90,8 +90,18 @@ export default class OpenCodeLimitsPreferences extends ExtensionPreferences {
         settings.bind('polling-interval', intervalRow, 'value', Gio.SettingsBindFlags.DEFAULT);
         pollingGroup.add(intervalRow);
 
+        const displayGroup = new Adw.PreferencesGroup({
+            title: 'Display',
+        });
+        const showConsumptionRow = new Adw.SwitchRow({
+            title: 'Show consumption',
+        });
+        settings.bind('show-consumption', showConsumptionRow, 'active', Gio.SettingsBindFlags.DEFAULT);
+        displayGroup.add(showConsumptionRow);
+
         page.add(keyGroup);
         page.add(pollingGroup);
+        page.add(displayGroup);
         window.add(page);
 
         // --- account state + flow wiring -------------------------------------

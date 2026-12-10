@@ -13,9 +13,10 @@ import {UsageClient} from './lib/client.js';
 import {resolveKey} from './lib/keys.js';
 import {DEVICE_TOKEN_URL, REVOCATION_URL, TokenManager} from './lib/oauth.js';
 import {
+    barDisplay,
+    consumptionLevel,
     fillWidthStyle,
     formatCountdown,
-    remainingPercent,
     statusHint,
 } from './lib/usage.js';
 
@@ -78,6 +79,19 @@ function autoDetectEnabled(settings) {
         if (!settings.settings_schema.has_key('key-auto-detect'))
             return true;
         return settings.get_boolean('key-auto-detect');
+    } catch {
+        return true;
+    }
+}
+
+// Consumption is the default display mode (sprint-004 decision 1); same stale-
+// schema guard as autoDetectEnabled, because a missing key would read as false
+// and silently flip the popup back to the pre-004 remaining view.
+function showConsumptionEnabled(settings) {
+    try {
+        if (!settings.settings_schema.has_key('show-consumption'))
+            return true;
+        return settings.get_boolean('show-consumption');
     } catch {
         return true;
     }
@@ -184,6 +198,7 @@ export default class OpenCodeLimitsExtension extends Extension {
         this._apiKeyChangedId = null;
         this._autoDetectChangedId = null;
         this._oauthTokenChangedId = null;
+        this._showConsumptionChangedId = null;
         this._menuOpenId = null;
         this._inFlight = false;
 
@@ -248,6 +263,10 @@ export default class OpenCodeLimitsExtension extends Extension {
         // refresh as the other settings handlers.
         this._oauthTokenChangedId = this._settings.connect(
             'changed::oauth-access-token', () => this._onOauthTokenChanged());
+        // The consumption/remaining switch is presentation only: it re-renders
+        // the cached model and never fetches (sprint-004 S2 note 3).
+        this._showConsumptionChangedId = this._settings.connect(
+            'changed::show-consumption', () => this._onShowConsumptionChanged());
 
         // Opening the popup refreshes, throttled to one request per minute.
         this._menuOpenId = this._indicator.menu.connect(
@@ -279,12 +298,15 @@ export default class OpenCodeLimitsExtension extends Extension {
                 this._settings.disconnect(this._autoDetectChangedId);
             if (this._oauthTokenChangedId !== null)
                 this._settings.disconnect(this._oauthTokenChangedId);
+            if (this._showConsumptionChangedId !== null)
+                this._settings.disconnect(this._showConsumptionChangedId);
             this._settings = null;
         }
         this._settingsChangedId = null;
         this._apiKeyChangedId = null;
         this._autoDetectChangedId = null;
         this._oauthTokenChangedId = null;
+        this._showConsumptionChangedId = null;
 
         // The menu handler would die with the menu, but disconnect explicitly
         // while the emitter is alive (EGO: every connect has a disconnect).
@@ -448,24 +470,49 @@ export default class OpenCodeLimitsExtension extends Extension {
         this._refresh().catch(() => {});
     }
 
-    // Render a parsed usage model: remaining fraction per bar (percent is
-    // used, so remaining = 100 - percent), suffix label, reset countdown and
-    // the status color class. Any error status row is hidden again.
+    // changed::show-consumption -> re-render from the cached model only. No
+    // fetch: the mode is presentation. An error row is mode-independent and
+    // its bars are keep-or-zero, so nothing is re-derived while one is shown;
+    // the next successful render picks the new mode up.
+    _onShowConsumptionChanged() {
+        if (!this._indicator || this._state.kind !== 'ok' ||
+            this._lastModel === null)
+            return;
+        this._renderUsage(this._lastModel, this._state.source);
+    }
+
+    // Render a parsed usage model: one bar per window in the display mode the
+    // show-consumption setting selects (default: percent used), with the reset
+    // countdown and the consumption threshold colour class. Any error status
+    // row is hidden again.
     _renderUsage(model, source = 'none') {
         if (!this._indicator)
             return;
 
+        const showConsumption = showConsumptionEnabled(this._settings);
         for (const row of this._rows) {
             const window = model[row.key];
             if (!window)
                 continue;
-            const remaining = remainingPercent(window.percent);
-            row.fill.style = fillWidthStyle(remaining / 100);
-            row.fill.set_style_class_name(
-                `opencode-limits-bar-fill ${window.status === 'rate-limited'
-                    ? 'opencode-limits-status-limited'
-                    : 'opencode-limits-status-ok'}`);
-            row.suffix.set_text(`${remaining}% left`);
+            const display = barDisplay(window, showConsumption);
+            // barDisplay keeps a >100 % report literal (fillFraction > 1 by
+            // design, e.g. while rate-limited). The RENDER clamps the fill
+            // width at the track width; only the suffix keeps the literal
+            // percent ("120% used").
+            const fillFraction = Math.min(display.fillFraction, 1);
+            row.fill.style = fillWidthStyle(fillFraction);
+            const level = consumptionLevel(window);
+            const levelClass = level === 'warn'
+                ? 'opencode-limits-bar-fill-warn'
+                : level === 'crit' ? 'opencode-limits-bar-fill-crit' : '';
+            const statusClass = window.status === 'rate-limited'
+                ? 'opencode-limits-status-limited'
+                : 'opencode-limits-status-ok';
+            const classes = ['opencode-limits-bar-fill', statusClass];
+            if (levelClass !== '')
+                classes.push(levelClass);
+            row.fill.set_style_class_name(classes.join(' '));
+            row.suffix.set_text(display.suffix);
             row.countdown.set_text(
                 `resets in ${formatCountdown(window.resetsAt, Date.now())}`);
         }

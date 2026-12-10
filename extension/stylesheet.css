@@ -32,6 +32,18 @@
     background-color: #c01c28;
 }
 
+/* Consumption thresholds (sprint-004 decision 3): amber at >= 70 % used, red at
+ * >= 90 % used or whenever the window is rate-limited. These overrides sit
+ * after the base/status rules so the class order in this file resolves to
+ * them; hex literals only (finding C). */
+.opencode-limits-bar-fill-warn {
+    background-color: #c88800;
+}
+
+.opencode-limits-bar-fill-crit {
+    background-color: #c01c28;
+}
+
 /* Error-state status row above the usage bars. The row itself only adds a
  * little vertical padding; the primary label carries the error color and the
  * hint stays dimmed. Hex/rgba literals only (see S5 finding C). */
