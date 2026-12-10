@@ -431,18 +431,18 @@ per phase.
 
 **Acceptance criteria:**
 
-- [ ] `gjs -m tests/usage-test.js` green with the `tooltipText` cases (exact
+- [x] `gjs -m tests/usage-test.js` green with the `tooltipText` cases (exact
       string equality, fixed clock).
-- [ ] Harness: after `_renderUsage` of the 65/75/95 fixture, Eval-driving a
+- [x] Harness: after `_renderUsage` of the 65/75/95 fixture, Eval-driving a
       synthetic hover (call the handler directly) shows the tooltip with text
       prefix `Tightest limit — Weekly: 95% used · resets in` and the
       absolute suffix equal to the Eval-side `Intl` computation of the same
       `resetsAt`; in the network-error render the tooltip text is
       `Network error`.
-- [ ] Teardown: after `disable()`, Eval `Main.layoutManager.uiGroup` children
+- [x] Teardown: after `disable()`, Eval `Main.layoutManager.uiGroup` children
       contain no `opencode-limits-tooltip` actor; timer source gone
       (`find_source_by_id`); inventory paired.
-- [ ] Reduced motion is gated on `St.Settings.get().enable_animations`
+- [x] Reduced motion is gated on `St.Settings.get().enable_animations`
       (source self-check grep + the code has no other `ease(`/`add_transition`
       calls).
 
@@ -1256,6 +1256,137 @@ guard):**
    `pack.log`, `s3-inventory.txt`, `s3-wiring.txt`, `s3-static-extra.log`,
    `s3-02…s3-15` snapshots, `s3-tort-{1..5}-{en,dis}.json`, 
    `s3-errors-{1..5}.txt`. Scripts stay in `/tmp` (never in `scripts/`).
+
+### S4 — Panel tooltip + locale-safe absolute time + reduced motion (2026-12-10)
+
+**Status: done.** Four files touched, nothing else: `extension/lib/usage.js`
+(`tooltipText`, additive), `tests/usage-test.js` (6 new assertions),
+`extension/extension.js` (tooltip actor + hover handler + gate + teardown),
+`extension/stylesheet.css` (`.opencode-limits-tooltip` literals). No schema /
+prefs changes. Zero live `opencode.ai` traffic: every request went to the
+loopback fixture (8 usage GETs).
+
+**What landed**
+
+1. `lib/usage.js` (still zero `gi://`, zero logging):
+   `tooltipText(model, nowMs)` -> `Tightest limit — <label>: <percent>% used ·
+   resets in <formatCountdown>` using `tightestWindow`; `null` for a missing
+   model / no usable window (the shell layer then falls back to the status
+   primary label). Raw percent (no rounding), byte-identical to the bar
+   suffixes' rendering. The absolute time is **not** in the pure helper (per
+   the plan) — `extension.js` appends it.
+2. `extension.js` — hand-rolled tooltip (no platform tooltip exists):
+   one `St.Label` (`opencode-limits-tooltip`, `visible: false`, `opacity: 0`)
+   added to `Main.layoutManager.uiGroup` in `enable()`; the panel button's
+   `notify::hover` drives `_applyHover()`: hover-in arms a 300 ms
+   `GLib.timeout_add_once`, hover-out hides. On show the text is recomputed
+   from the current state (fresh countdown): `tooltipText(model, Date.now())`
+   + ` · ` + `new Intl.DateTimeFormat(undefined, {dateStyle: 'medium',
+   timeStyle: 'short'}).format(new Date(resetsAt))`. Invalid `resetsAt`
+   degrades to `unknown` (same as the countdown). Position: below the button,
+   horizontally centred on its `get_transformed_extents()`, gap 6 px, clamped
+   to the primary monitor. Menu-open (the existing `open-state-changed`
+   handler) hides the tooltip first, and `_applyHover(true)` refuses to
+   schedule while the menu is open. In error states the text is
+   `_statusPrimary.text`; an empty primary means no tooltip (hidden), so the
+   icon (base class in error renders) and the tooltip agree the status row
+   carries the error.
+3. Reduced motion: the only animation in the extension is the tooltip fade.
+   `_animationsEnabled()` reads `St.Settings.get().enable_animations` (verified
+   boolean on this build). Animations off -> instant show/hide (`opacity`
+   set directly, no transition); on -> `label.ease({opacity, duration: 100,
+   EASE_OUT_QUAD})`. The two `label.ease(` calls are the only `ease(`/
+   `add_transition` match in the source; the bar widths remain static.
+4. Teardown (`disable()` stays synchronous): `_clearTooltipTimeout()` removes
+   the pending one-shot, `disconnect(_hoverId)` pairs the new
+   `notify::hover`, and the uiGroup label is `destroy()`ed (it is not an
+   indicator child, so it would leak otherwise). Signal inventory is now
+   **7 connects / 7 disconnects**; sources: the poll timer + the hover
+   one-shot (each removed on disable).
+5. `stylesheet.css`: `.opencode-limits-tooltip { background-color:
+   rgba(0,0,0,0.8); color: #ffffff; border-radius: 6px; padding: 4px 8px; }`
+   — rgba/hex literals only (finding C); no other CSS changes.
+6. Two small defensive additions beyond the plan text (flagged, no behaviour
+   change): (a) the menu-open guard in `_applyHover` (user brief: hidden on
+   menu-open; also sprint risk 2's "tooltip over the popup" mitigation);
+   (b) a `_tooltipDelayMs` default-300 seam so the harness can arm a pending
+   one-shot long enough to prove teardown removes it (same class of seam as
+   the existing `_client._baseUrl`; production never touches it).
+
+**Verification (headless fresh-process harness `/tmp/opencode/m4-s4/`, final
+run `full-run.log` / `s4-output.log`; 118 PASS / 0 FAIL; isolated
+`DCONF_PROFILE` set outside `dbus-run-session`, real dconf + desktop
+`enable-animations` snapshot/restore guard):**
+
+1. Pure: `node --check` OK (`extension.js`, `prefs.js`, `lib/usage.js`);
+   `glib-compile-schemas --strict` OK; comment-aware async-disable grep prints
+   nothing (`SYNC-DISABLE-OK`); inventory `connects=7 disconnects=7`;
+   `timeout_add` = poll `timeout_add_seconds` + tooltip `timeout_add_once`;
+   logging inventory still only the two uuid lifecycle lines; `lib/usage.js`
+   still `gi://`- and logging-free; `LITERALS-ONLY-OK`.
+   `gjs -m tests/usage-test.js` -> `ALL PASS` (74 assertions; the six new
+   cases: `tooltipText-tightest-weekly` exact string, rate-limited outranks
+   (5-hour 5 %), fractional percent, unparseable reset -> `unknown`,
+   missing/empty model -> `null`).
+2. Acceptance fixture (loopback `/usage`, rolling 65 % / **weekly 95 %** /
+   monthly 75 %): hover handler armed -> `_tooltipTimeoutId` non-null while
+   hidden, after the 300 ms delay the tooltip is visible with
+   `Tightest limit — Weekly: 95% used · resets in 21d 6h · Jan 1, 2027,
+   5:00 AM`; the suffix equals the Eval-side `Intl.DateTimeFormat`
+   computation of the same `resetsAt`; the label sits below the panel button;
+   opacity 255 after the fade; one tooltip actor in uiGroup. (The plan's
+   pinned prefix says *Weekly 95 %*, so the fixture passes 65/95/75 —
+   weekly is the tightest; see note 1.)
+3. Hide paths: hover-out hides; popup open hides (and the open refresh stays
+   throttled, `UREQ` delta 0); a hover-in while the menu is open schedules
+   nothing.
+4. Error states: after `_renderError('network-error','none')` the tooltip text
+   is exactly `Network error` and the icon is the base class; an empty status
+   primary keeps the tooltip hidden (`empty ⇒ hide-on-hover disabled`).
+5. Reduced motion: with `org.gnome.desktop.interface enable-animations false`
+   the shell-side gate reads `false`, show is instant (`opacity 255`, no
+   opacity transition); with `true` the gate reads `true`, show starts at
+   `opacity 0` with a live opacity transition. (Both values set in the
+   isolated profile; the real key is snapshotted/restored.)
+6. Teardown torture ×5 with the tooltip visible and a pending 5 s hover
+   one-shot + the poll timer armed: every post-disable snapshot has
+   `indicatorPresent=false`, `tooltipNull=true`, `tooltipTimeoutId=null`,
+   `hoverId=null`, `tooltipClassInUiGroup=0`, actor sweep `[]`, `timerId=null`,
+   all six settings/menu ids `null`, `client/settings/cancellable=null`;
+   `find_source_by_id(savedOneShotId)` -> `GONE`; `GetExtensionErrors` ->
+   `(@as [],)` each iteration. `TORTURE-FAIL-DELTA=0`, `JS ERROR` 0, no
+   CSS-parse/St-warning lines, 0 `opencode.ai` strings, dummy literal 0 in
+   shell log and journal.
+7. Regression: `usage`, `keys`, `oauth`, `oauth-manager`, `signin`,
+   `prefs-account` all `ALL PASS` (6/6); `./scripts/pack.sh` -> `OK: zip
+   audit passed` (lib/ shipped, no tests); redaction-safe scan
+   `LEAKCOUNT patterns=4 hits=0`; real `enabled-extensions` `UNCHANGED`.
+
+**Notes for the following tasks / planner**
+
+1. **Fixture ordering vs the pinned prefix.** The plan calls the S4 fixture
+   "65/75/95" and pins the prefix to `Weekly: 95% used`; those only agree if
+   the 95 % is the weekly window (the S2/S3 "65/75/95" meant rolling/weekly/
+   monthly). The harness uses rolling 65 / weekly 95 / monthly 75 so the
+   acceptance oracle is literal. The `tooltipText` unit case separately covers
+   the exact 65/75/95 (monthly-tightest) ordering via a different model.
+2. **For S10:** the tooltip adds no >45 API — `GLib.timeout_add_once` needs
+   GLib >= 2.74 and the GNOME 45 floor ships 2.78, so **no version gate**;
+   `get_transformed_extents()`/`Graphene.Rect`, `St.Settings`, and `Intl`
+   are all 45-safe. The only animation is the gated tooltip fade.
+3. **For S11/S12:** the visual hover (pointer, not seam) and the
+   Settings→Accessibility→Reduce Animation toggle are still S11's manual line
+   (S4 verified the gate behaviourally in the headless shell); the tooltip
+   actor is also in S11's Looking-Glass teardown sweep
+   (`Main.layoutManager.uiGroup.children`).
+4. **Error-state agreement:** as S3 note 2 asked, error renders now have the
+   icon back at theme color and the tooltip repeating the status primary
+   label; the empty-primary case is explicitly a no-tooltip case.
+5. Harness evidence: `/tmp/opencode/m4-s4/` — `full-run.log` (outer),
+   `s4-output.log` (inner, 118 PASS), `s4-results.txt`, `s4-leakcheck.log`,
+   `pack.log`, `s4-inventory.txt`, `s4-wiring.txt`, `s4-anim-lines.txt`,
+   `s4-00…s4-12` snapshots, `s4-tort-{1..5}-{en,dis}.json`, `s4-errors-*.txt`.
+   Scripts stay in `/tmp` (never in `scripts/`).
 
 
 

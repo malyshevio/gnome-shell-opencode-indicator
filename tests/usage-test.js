@@ -12,6 +12,12 @@ import {
     classifyTransportError,
     statusHint,
     fillWidthStyle,
+    CONSUMED_WARN_PCT,
+    CONSUMED_CRIT_PCT,
+    barDisplay,
+    consumptionLevel,
+    tightestWindow,
+    tooltipText,
 } from '../extension/lib/usage.js';
 
 // Fixed clock for formatCountdown (sprint-002 S1 contract).
@@ -175,5 +181,138 @@ check('fillWidthStyle-4em', fillWidthStyle(0.4), 'width: 4em');
 check('fillWidthStyle-9_5em', fillWidthStyle(0.95), 'width: 9.5em');
 check('fillWidthStyle-0em', fillWidthStyle(0), 'width: 0em');
 check('fillWidthStyle-10em', fillWidthStyle(1), 'width: 10em');
+
+// --- sprint-004 S1: display helpers (thresholds, barDisplay, levels) ---
+
+check('consumption-thresholds-70-90',
+    [CONSUMED_WARN_PCT, CONSUMED_CRIT_PCT], [70, 90]);
+
+// Minimal usage-window fixture (the exact parseUsage shape).
+function win(percent, status = 'ok', resetsAt = '2026-11-21T15:00:00.000Z') {
+    return {status, percent, resetsAt};
+}
+
+// --- barDisplay: consumption vs remaining, 0/100 edges, fractional passthrough ---
+
+check('barDisplay-consumption-30',
+    barDisplay(win(30), true), {fillFraction: 0.3, suffix: '30% used'});
+check('barDisplay-remaining-30',
+    barDisplay(win(30), false), {fillFraction: 0.7, suffix: '70% left'});
+check('barDisplay-consumption-100',
+    barDisplay(win(100), true), {fillFraction: 1, suffix: '100% used'});
+check('barDisplay-remaining-100',
+    barDisplay(win(100), false), {fillFraction: 0, suffix: '0% left'});
+check('barDisplay-consumption-0',
+    barDisplay(win(0), true), {fillFraction: 0, suffix: '0% used'});
+check('barDisplay-remaining-0',
+    barDisplay(win(0), false), {fillFraction: 1, suffix: '100% left'});
+check('barDisplay-consumption-fractional-unrounded',
+    barDisplay(win(69.5), true), {fillFraction: 0.695, suffix: '69.5% used'});
+check('barDisplay-remaining-fractional-unrounded',
+    barDisplay(win(69.5), false), {fillFraction: 0.305, suffix: '30.5% left'});
+check('barDisplay-remaining-clamps-above-100',
+    barDisplay(win(120), false), {fillFraction: 0, suffix: '0% left'});
+
+// --- consumptionLevel: exact 70/90 boundaries, rate-limited always crit ---
+
+check('consumptionLevel-69_9-normal',
+    consumptionLevel(win(69.9)), 'normal');
+check('consumptionLevel-70-warn',
+    consumptionLevel(win(70)), 'warn');
+check('consumptionLevel-89_9-warn',
+    consumptionLevel(win(89.9)), 'warn');
+check('consumptionLevel-90-crit',
+    consumptionLevel(win(90)), 'crit');
+check('consumptionLevel-100-crit',
+    consumptionLevel(win(100)), 'crit');
+check('consumptionLevel-0-normal',
+    consumptionLevel(win(0)), 'normal');
+check('consumptionLevel-rate-limited-at-0-crit',
+    consumptionLevel(win(0, 'rate-limited')), 'crit');
+check('consumptionLevel-rate-limited-at-100-crit',
+    consumptionLevel(win(100, 'rate-limited')), 'crit');
+
+// --- tightestWindow: highest percent, rate-limited outranks, tie-break order ---
+
+check('tightestWindow-highest-percent',
+    tightestWindow({
+        rolling: win(30),
+        weekly: win(100, 'ok', '2026-11-23T00:00:00.000Z'),
+        monthly: win(50),
+    }),
+    {key: 'weekly', label: 'Weekly', percent: 100, status: 'ok',
+        resetsAt: '2026-11-23T00:00:00.000Z'});
+check('tightestWindow-monthly-when-highest',
+    tightestWindow({
+        rolling: win(10),
+        weekly: win(20),
+        monthly: win(50),
+    }),
+    {key: 'monthly', label: 'Monthly', percent: 50, status: 'ok',
+        resetsAt: '2026-11-21T15:00:00.000Z'});
+check('tightestWindow-rate-limited-outranks-90-ok',
+    tightestWindow({
+        rolling: win(5, 'rate-limited', '2026-11-21T15:00:00.000Z'),
+        weekly: win(90),
+        monthly: win(20),
+    }),
+    {key: 'rolling', label: '5-hour', percent: 5, status: 'rate-limited',
+        resetsAt: '2026-11-21T15:00:00.000Z'});
+check('tightestWindow-tie-rolling-first',
+    tightestWindow({
+        rolling: win(70),
+        weekly: win(70),
+        monthly: win(30),
+    }),
+    {key: 'rolling', label: '5-hour', percent: 70, status: 'ok',
+        resetsAt: '2026-11-21T15:00:00.000Z'});
+check('tightestWindow-tie-weekly-before-monthly',
+    tightestWindow({
+        rolling: win(40),
+        weekly: win(70),
+        monthly: win(70),
+    }),
+    {key: 'weekly', label: 'Weekly', percent: 70, status: 'ok',
+        resetsAt: '2026-11-21T15:00:00.000Z'});
+check('tightestWindow-missing-model',
+    tightestWindow(null), null);
+
+// --- sprint-004 S4: tooltipText — the exact decision-5 string, fixed clock ---
+
+// Tightest window = weekly 95 % (2026-12-13T10:00Z is 2d 22h after NOW).
+const TIP_MODEL = {
+    rolling: win(65, 'ok', '2026-12-10T14:15:00Z'),
+    weekly: win(95, 'ok', '2026-12-13T10:00:00Z'),
+    monthly: win(70, 'ok', '2026-12-20T12:00:00Z'),
+};
+
+check('tooltipText-tightest-weekly',
+    tooltipText(TIP_MODEL, NOW),
+    'Tightest limit — Weekly: 95% used · resets in 2d 22h');
+check('tooltipText-rate-limited-outranks',
+    tooltipText({
+        rolling: win(5, 'rate-limited', '2026-12-10T12:45:00Z'),
+        weekly: win(90, 'ok', '2026-12-13T10:00:00Z'),
+        monthly: win(20, 'ok', '2026-12-20T12:00:00Z'),
+    }, NOW),
+    'Tightest limit — 5-hour: 5% used · resets in 45m');
+check('tooltipText-fractional-percent-passthrough',
+    tooltipText({
+        rolling: win(69.5, 'ok', '2026-12-10T12:00:30Z'),
+        weekly: win(10, 'ok', '2026-12-13T10:00:00Z'),
+        monthly: win(5, 'ok', '2026-12-20T12:00:00Z'),
+    }, NOW),
+    'Tightest limit — 5-hour: 69.5% used · resets in <1m');
+check('tooltipText-unparseable-reset-unknown',
+    tooltipText({
+        rolling: win(10, 'ok', 'not-a-date'),
+        weekly: win(5, 'ok', '2026-12-13T10:00:00Z'),
+        monthly: win(5, 'ok', '2026-12-20T12:00:00Z'),
+    }, NOW),
+    'Tightest limit — 5-hour: 10% used · resets in unknown');
+check('tooltipText-missing-model-null',
+    tooltipText(null, NOW), null);
+check('tooltipText-empty-model-null',
+    tooltipText({}, NOW), null);
 
 console.log('ALL PASS');

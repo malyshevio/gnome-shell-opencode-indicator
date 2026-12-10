@@ -19,6 +19,7 @@ import {
     formatCountdown,
     statusHint,
     tightestWindow,
+    tooltipText,
 } from './lib/usage.js';
 
 // API window names in popup order, with the display titles from M1.
@@ -64,6 +65,15 @@ const REFRESH_THROTTLE_MS = 60000;
 const ICON_BASE_CLASS = 'system-status-icon';
 const ICON_WARN_CLASS = 'opencode-limits-icon-warn';
 const ICON_CRIT_CLASS = 'opencode-limits-icon-crit';
+
+// Panel tooltip (sprint-004 S4). St has no tooltip API at all (verified on the
+// 51 typelib), so this mirrors the shell's hand-rolled hover tooltip: an
+// St.Label in uiGroup shown from the button's notify::hover after a short
+// delay. The tooltip is supplementary only — it repeats the popup's numbers.
+const TOOLTIP_STYLE_CLASS = 'opencode-limits-tooltip';
+const TOOLTIP_DELAY_MS = 300;
+const TOOLTIP_GAP_PX = 6;
+const TOOLTIP_FADE_MS = 100;
 
 // The schema's range starts at 60, but the networking floor is a code
 // invariant too: a value from a stale/edited schema must not poll faster.
@@ -209,6 +219,12 @@ export default class OpenCodeLimitsExtension extends Extension {
         this._oauthTokenChangedId = null;
         this._showConsumptionChangedId = null;
         this._menuOpenId = null;
+        this._hoverId = null;
+        this._tooltip = null;
+        this._tooltipTimeoutId = null;
+        // Hover delay seam for the headless harness (defaults to the pinned
+        // 300 ms); production never changes it.
+        this._tooltipDelayMs = TOOLTIP_DELAY_MS;
         this._inFlight = false;
 
         this._indicator = new PanelMenu.Button(0.0, 'OpenCode Limits', false);
@@ -261,6 +277,32 @@ export default class OpenCodeLimitsExtension extends Extension {
 
         Main.panel.addToStatusArea(this.uuid, this._indicator);
 
+        // Panel tooltip: a plain St.Label above everything in uiGroup (St has
+        // no tooltip API — sprint-004 S4); it must be destroyed explicitly in
+        // disable(), because it is not a child of the indicator.
+        this._tooltip = new St.Label({
+            style_class: TOOLTIP_STYLE_CLASS,
+            visible: false,
+            opacity: 0,
+        });
+        Main.layoutManager.uiGroup.add_child(this._tooltip);
+
+        // Render/tooltip seams callable from the unsafe-mode Eval harness
+        // (Eval code cannot import modules, so the indicator carries them).
+        this._indicator._tooltip = this._tooltip;
+        this._indicator._tooltipText = () => this._tooltipText();
+        this._indicator._tooltipHover = hover => this._applyHover(hover === true);
+        this._indicator._tooltipShow = () => this._showTooltip();
+        this._indicator._tooltipHide = () => this._hideTooltip();
+        this._indicator._tooltipAnimationsEnabled = () =>
+            this._animationsEnabled();
+
+        // Hover in starts the delayed show; hover out hides at once. The id is
+        // paired with an explicit disconnect in disable().
+        this._hoverId = this._indicator.connect('notify::hover', () => {
+            this._applyHover(this._indicator ? this._indicator.hover : false);
+        });
+
         // Poll timer + live settings wiring. The timer callback refreshes and
         // keeps running; a settings edit re-arms it (no double sources).
         this._armTimer();
@@ -281,10 +323,13 @@ export default class OpenCodeLimitsExtension extends Extension {
             'changed::show-consumption', () => this._onShowConsumptionChanged());
 
         // Opening the popup refreshes, throttled to one request per minute.
+        // The tooltip is hidden first so it can never sit over the popup.
         this._menuOpenId = this._indicator.menu.connect(
             'open-state-changed', (menu, open) => {
-                if (open)
-                    this._maybeRefresh();
+                if (!open)
+                    return;
+                this._hideTooltip();
+                this._maybeRefresh();
             });
 
         // Fire-and-forget first refresh: an unexpected rejection must render
@@ -300,6 +345,8 @@ export default class OpenCodeLimitsExtension extends Extension {
 
         // Remove the timer first: no new fetch may start during teardown.
         this._clearTimer();
+        // A pending tooltip-show one-shot must die with the lifetime too.
+        this._clearTooltipTimeout();
 
         if (this._settings) {
             if (this._settingsChangedId !== null)
@@ -320,11 +367,15 @@ export default class OpenCodeLimitsExtension extends Extension {
         this._oauthTokenChangedId = null;
         this._showConsumptionChangedId = null;
 
-        // The menu handler would die with the menu, but disconnect explicitly
-        // while the emitter is alive (EGO: every connect has a disconnect).
+        // The menu and hover handlers would die with the indicator, but
+        // disconnect explicitly while the emitter is alive (EGO: every connect
+        // has a disconnect).
         if (this._indicator && this._menuOpenId !== null)
             this._indicator.menu.disconnect(this._menuOpenId);
         this._menuOpenId = null;
+        if (this._indicator && this._hoverId !== null)
+            this._indicator.disconnect(this._hoverId);
+        this._hoverId = null;
 
         if (this._cancellable) {
             this._cancellable.cancel();
@@ -352,6 +403,17 @@ export default class OpenCodeLimitsExtension extends Extension {
         this._statusRow = null;
         this._statusPrimary = null;
         this._statusHint = null;
+
+        // The tooltip is an uiGroup sibling, not an indicator child: destroy it
+        // explicitly (actor leak if this ever goes missing).
+        if (this._indicator)
+            this._indicator._tooltip = null;
+        if (this._tooltip) {
+            this._tooltip.destroy();
+            this._tooltip = null;
+        }
+        this._tooltipTimeoutId = null;
+        this._tooltipDelayMs = TOOLTIP_DELAY_MS;
 
         if (this._indicator) {
             this._indicator.destroy();
@@ -386,6 +448,155 @@ export default class OpenCodeLimitsExtension extends Extension {
             GLib.source_remove(this._timerId);
             this._timerId = null;
         }
+    }
+
+    // --- Panel tooltip (sprint-004 S4) -------------------------------------
+    //
+    // St exposes no tooltip API, so this is the shell's own pattern
+    // (js/ui/screenshot.js): a label in uiGroup, shown from the button's
+    // hover after a short one-shot delay, hidden on hover-out/menu-open.
+    // Hover-in and hover-out share one handler; the delay is a source that
+    // disable() removes.
+
+    // Reduced-motion gate: St.Settings mirrors the desktop's
+    // enable-animations setting (Settings -> Accessibility -> Reduce
+    // Animation). When it is off the tooltip appears/disappears instantly;
+    // this is the extension's only animation. The false fallback keeps an
+    // unreadable setting on the instant path.
+    _animationsEnabled() {
+        try {
+            return St.Settings.get().enable_animations;
+        } catch {
+            return false;
+        }
+    }
+
+    // [notify::hover + harness seam] true starts the delayed show, false hides.
+    _applyHover(hover) {
+        if (!this._indicator || !this._tooltip)
+            return;
+        if (!hover) {
+            this._hideTooltip();
+            return;
+        }
+        // Never schedule a tooltip while the popup is open: it would sit over
+        // the menu the hover-through opens.
+        if (this._indicator.menu && this._indicator.menu.isOpen)
+            return;
+        this._clearTooltipTimeout();
+        this._tooltipTimeoutId = GLib.timeout_add_once(
+            GLib.PRIORITY_DEFAULT, this._tooltipDelayMs, () => {
+                this._tooltipTimeoutId = null;
+                this._showTooltip();
+            });
+    }
+
+    _clearTooltipTimeout() {
+        if (this._tooltipTimeoutId !== null) {
+            GLib.source_remove(this._tooltipTimeoutId);
+            this._tooltipTimeoutId = null;
+        }
+    }
+
+    // Fresh text on every show (countdown must not go stale while idle). In
+    // error states the tooltip repeats the status row's primary label, so the
+    // icon (no threshold color) and the tooltip agree the row carries the
+    // error; an empty label means nothing to say and the tooltip stays hidden.
+    _tooltipText() {
+        if (this._state.kind !== 'ok')
+            return this._statusPrimary ? this._statusPrimary.text : '';
+        const text = tooltipText(this._lastModel, Date.now());
+        if (text === null)
+            return '';
+        const tightest = tightestWindow(this._lastModel);
+        return `${text} · ${this._formatAbsoluteTime(tightest.resetsAt)}`;
+    }
+
+    // Locale-safe absolute reset time (decision 5): the system locale's
+    // medium date + short time, never a hand-rolled format. An unparseable
+    // timestamp degrades to the same `unknown` the countdown uses.
+    _formatAbsoluteTime(resetsAt) {
+        const t = Date.parse(resetsAt);
+        if (Number.isNaN(t))
+            return 'unknown';
+        return new Intl.DateTimeFormat(undefined, {
+            dateStyle: 'medium',
+            timeStyle: 'short',
+        }).format(new Date(t));
+    }
+
+    _showTooltip() {
+        const ind = this._indicator;
+        const label = this._tooltip;
+        if (!ind || !label)
+            return;
+        const text = this._tooltipText();
+        if (text === '') {
+            label.visible = false;
+            return;
+        }
+        const animate = this._animationsEnabled();
+        label.set_text(text);
+        label.remove_all_transitions();
+        label.opacity = animate ? 0 : 255;
+        label.visible = true;
+        this._positionTooltip();
+        if (animate) {
+            label.ease({
+                opacity: 255,
+                duration: TOOLTIP_FADE_MS,
+                mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+            });
+        }
+    }
+
+    _hideTooltip() {
+        this._clearTooltipTimeout();
+        const label = this._tooltip;
+        if (!label)
+            return;
+        if (!this._animationsEnabled()) {
+            label.remove_all_transitions();
+            label.opacity = 0;
+            label.visible = false;
+            return;
+        }
+        if (!label.visible)
+            return;
+        label.ease({
+            opacity: 0,
+            duration: TOOLTIP_FADE_MS,
+            mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+            onComplete: () => {
+                // A re-show may have happened while the fade ran.
+                if (this._tooltip === label && label.opacity === 0)
+                    label.visible = false;
+            },
+        });
+    }
+
+    // Below the panel button, horizontally centred on it and clamped to the
+    // primary monitor so a narrow/edge panel still shows the whole label.
+    _positionTooltip() {
+        const ind = this._indicator;
+        const label = this._tooltip;
+        if (!ind || !label)
+            return;
+        const extents = ind.get_transformed_extents();
+        const [, naturalWidth] = label.get_preferred_width(-1);
+        const [naturalHeight] = label.get_preferred_height(naturalWidth);
+        let x = Math.round(
+            extents.get_x() + (extents.get_width() - naturalWidth) / 2);
+        let y = Math.round(
+            extents.get_y() + extents.get_height() + TOOLTIP_GAP_PX);
+        const monitor = Main.layoutManager.primaryMonitor;
+        if (monitor) {
+            x = Math.max(monitor.x + TOOLTIP_GAP_PX, Math.min(
+                x, monitor.x + monitor.width - naturalWidth - TOOLTIP_GAP_PX));
+            y = Math.max(monitor.y + TOOLTIP_GAP_PX, Math.min(
+                y, monitor.y + monitor.height - naturalHeight - TOOLTIP_GAP_PX));
+        }
+        label.set_position(x, y);
     }
 
     // Refresh-on-open with a one-minute throttle; a running fetch always wins.

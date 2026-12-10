@@ -57,6 +57,16 @@
     color: #c01c28;
 }
 
+/* Panel tooltip (sprint-004 S4). Hand-rolled hover label in uiGroup — St has
+ * no tooltip API. A near-black bubble with white text reads on light and dark
+ * shell styles; rgba/hex literals only (finding C). */
+.opencode-limits-tooltip {
+    background-color: rgba(0, 0, 0, 0.8);
+    color: #ffffff;
+    border-radius: 6px;
+    padding: 4px 8px;
+}
+
 /* Error-state status row above the usage bars. The row itself only adds a
  * little vertical padding; the primary label carries the error color and the
  * hint stays dimmed. Hex/rgba literals only (see S5 finding C). */

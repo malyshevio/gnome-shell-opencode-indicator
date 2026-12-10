@@ -250,6 +250,24 @@ export function tightestWindow(model) {
     return best;
 }
 
+/**
+ * Panel-tooltip text for a usage model (sprint-004 decision 5), or null when
+ * there is no usable window (the caller then falls back to the status row's
+ * primary label / hides the tooltip):
+ *   "Tightest limit — <label>: <percent>% used · resets in <countdown>"
+ * `percent` is the raw consumption of the tightest window (the icon level is
+ * keyed on the same value); the absolute reset time is appended by the shell
+ * layer, which owns the locale-safe Intl formatting. `nowMs` is injected so
+ * tests run on a fixed clock.
+ */
+export function tooltipText(model, nowMs) {
+    const tightest = tightestWindow(model);
+    if (tightest === null)
+        return null;
+    return `Tightest limit — ${tightest.label}: ${tightest.percent}% used · ` +
+        `resets in ${formatCountdown(tightest.resetsAt, nowMs)}`;
+}
+
 // A rate-limited window outranks a non-rate-limited one; within the same
 // rate-limited-ness the higher consumption wins. Strict ">" keeps the first
 // (shorter) window on a tie.
