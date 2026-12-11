@@ -441,6 +441,16 @@ Workflow (planner → sprint-planner → coder → verify) is described in
 | 2. GNOME Shell platform research | ✅ `docs/research/gnome-shell.md` |
 | 3. Implementation sprints | ✅ M1–M4 accepted · 🚧 M5 release readiness |
 
+## AI assistance
+
+This extension was developed with AI assistance; the author understands and
+can justify every line of it. The code is small and conventional (7 ESM
+modules, no build step, no generated code). Every non-obvious decision has
+an evidence-backed record in [`docs/planning/architecture.md`](docs/planning/architecture.md)
+and the per-task logs under `docs/sprints/`, and the behavior is covered by
+548 offline test assertions plus a manual test matrix (see the sprint
+records). Ask the author anything.
+
 ## License
 
 GPL-3.0-or-later — see [LICENSE](LICENSE) for the full GNU GPL v3 text.

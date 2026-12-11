@@ -17,6 +17,35 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 (nothing yet)
 
+## [1.0.0] - 2026-12-11
+
+First public release (M5 — release readiness). Five milestones of a GNOME
+Shell extension showing OpenCode Go usage limits (5-hour, weekly, monthly).
+
+### Added
+
+- GPL-3.0-or-later `LICENSE` and SPDX headers on all shipped source files.
+- Complete user documentation in `README.md`: installation (EGO / CLI zip /
+  git checkout), settings reference, three authentication options
+  (manual API key, local OpenCode auto-detect, "Sign in with OpenCode"
+  device flow), troubleshooting (incl. the by-design lock-screen behavior),
+  uninstall.
+- "AI assistance" disclosure section in the README for EGO reviewers.
+- Release packaging: `scripts/pack.sh` ships `LICENSE` + `lib/` in the zip
+  and audits the contents (fails loudly on missing/unexpected entries).
+
+### Changed
+
+- Settings texts corrected: polling interval "changes take effect
+  immediately", auto-detect subtitle matches the real key-resolution chain.
+
+### Verified
+
+- 31/31 EGO review-guideline checklist rows with evidence; fresh-profile
+  install smoke in a network-isolated environment; real-session manual
+  test matrix (5/5 final checks); 548 offline test assertions across six
+  suites.
+
 ## [0.4.0] - 2026-12-11
 
 Fourth milestone (M4 — polish): user-facing display options, threshold
