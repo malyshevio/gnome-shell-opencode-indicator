@@ -17,6 +17,49 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 (nothing yet)
 
+## [0.4.0] - 2026-12-11
+
+Fourth milestone (M4 — polish): user-facing display options, threshold
+colors and resilience hardening.
+
+### Added
+
+- **Consumption display mode** (default): bars fill to the percent used with
+  `N% used` suffixes; a "Show consumption" prefs switch flips live to the
+  remaining view (`N% left`) without any network request.
+- **Threshold colors**: bar fills turn amber at ≥70% and red at ≥90%
+  consumed (always red when rate-limited) in both display modes.
+- Panel icon reflects the tightest limit (amber/red), with a hand-rolled
+  hover tooltip showing the tightest window, countdown and locale-safe
+  absolute reset time; respects reduced-motion settings.
+- Failure backoff: poll interval doubles per consecutive failure (up to
+  30 min) and recovers instantly; offline shows `Network error` /
+  `Showing last data` with cached bars.
+- One automatic retry after a forced token refresh on a 401 (OAuth session
+  only; never loops).
+
+### Changed
+
+- Bar tracks are now genuinely thin (0.6em) instead of stretching to the
+  row height.
+- Status-error hint wraps onto its own row at an 18em cap — the popup width
+  no longer grows and no text is lost (`x_expand` height-request fix).
+- Token store unified in `lib/oauth.js` (`makeGsettingsTokenStore`).
+- Prefs gains a "Display" settings group.
+
+### Fixed
+
+- `GLib.timeout_add_once` replaced with the portable `GLib.timeout_add` —
+  the tooltip would have thrown on GNOME 45–49 (gjs < 1.88).
+
+### Known limitations
+
+- X11 and GNOME 45–47 are audit-verified but live-unverified.
+- The line-wrap fix takes effect in the running session at the next shell
+  start.
+- Prefs still says the polling interval "takes effect in a later milestone"
+  (stale text, fixed in M5).
+
 ## [0.3.0] - 2026-12-10
 
 Third milestone (M3 — "Sign in with OpenCode"): one-click OAuth sign-in
