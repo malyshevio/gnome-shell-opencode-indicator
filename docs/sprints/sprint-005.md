@@ -568,15 +568,30 @@ grep -c 'opencode-limits@malyshevio.github.io' README.md   # consistent UUID usa
 
 **Acceptance criteria:**
 
-- [ ] Probe results A/B/C are recorded verbatim in "Coder feedback".
-- [ ] The release zip listing contains `LICENSE` (or, if the packer cannot
+- [x] Probe results A/B/C are recorded verbatim in "Coder feedback". —
+      verified: probes A, B, C (+C3 absolute path, +C4 nonexistent path) run
+      under `/tmp/opencode/m5-s5/probe{A,B,C}/` on gnome-extensions 51.2,
+      2026-12-11; full commands and zip listings in feedback S5. Route **C**
+      wins (`--extra-source=../LICENSE`, no copy under `extension/`).
+- [x] The release zip listing contains `LICENSE` (or, if the packer cannot
       ship it by any of the three routes, the feedback records the EGO-side
       alternative — submission description states the license — and the human
-      accepts it at S9).
-- [ ] `./scripts/pack.sh` exits 0 with `OK: zip audit passed`, the audit
+      accepts it at S9). — verified: `grep -x LICENSE` on the final listing →
+      `LICENSE-IN-ZIP-OK`; shipped bytes byte-identical to the repo `LICENSE`
+      (`3972dc97…`); no EGO-side fallback needed.
+- [x] `./scripts/pack.sh` exits 0 with `OK: zip audit passed`, the audit
       whitelist knows `LICENSE`, and the full listing is in the feedback with
-      every entry justified (no unnecessary files).
-- [ ] `sha256sum` of the release zip is recorded in the feedback.
+      every entry justified (no unnecessary files). — verified: `pack-exit=0`,
+      `OK: zip audit passed (6 required entries present, nothing unexpected)`;
+      `LICENSE` is in `REQUIRED` and in the whitelist case; 13-entry listing
+      table with `file(1)` types in feedback S5 (no `tests/`, `scripts/`,
+      docs, `po/`, `gschemas.compiled`, binaries — `unzip -t` clean).
+- [x] `sha256sum` of the release zip is recorded in the feedback. — verified:
+      `769e6732f76155719e9dac8f1d2af87d9049feb1d573bbc639975e542504760e`
+      (56 576 bytes, `dist/opencode-limits@malyshevio.github.io.shell-extension.zip`,
+      packed 2026-12-11 18:34:21 +0500); zip bytes are **not** reproducible run
+      to run (packer stamps `schemas/` dir-entry mtime) — content manifest is,
+      see R-S5-1.
 
 **Verification (runnable):**
 
@@ -1577,3 +1592,297 @@ bare form.
 publication (S8/S9); every CLI path and every `gsettings`/`journalctl` form was
 dry-run or run read-only as shown. Zero `opencode.ai` traffic, zero secrets
 touched, no git commands run.
+
+### S5 — Zip/EGO packaging final: LICENSE-in-zip + full audit — ✅ done (verified 2026-12-11)
+
+**Route chosen: C — `--extra-source=../LICENSE`, LICENSE stays only at the repo
+root.** No copy under `extension/` is made, so there is no second, drifting copy
+to maintain (plan note 2's "or leave it and gitignore it" branch does not apply).
+`pack.sh` now (a) hard-fails when the repo-root `LICENSE` is missing, (b)
+hard-fails on a stray `extension/LICENSE` (the packer would filter it silently),
+(c) ships the license via `--extra-source=../LICENSE`, (d) lists `LICENSE` in the
+audit `REQUIRED` set **and** in the whitelist, and (e) byte-compares the shipped
+license with the canonical repo file. All pre-existing guards are untouched
+(`mkdir -p` out-dir, non-empty-`lib/` gate, dynamic tree-vs-zip `lib/` check,
+`gschemas.compiled` note, plain-pack warning, symlink warning); `pack.sh` still
+never touches settings (`grep -n 'gsettings\|dconf\|GSETTINGS' scripts/pack.sh`
+→ no hit, `NO-SETTINGS-READS`).
+
+Environment for the probes: **gnome-extensions 51.2, GNOME Shell 51.2,
+gjs 1.90.2** — research §7 recorded 51.1 / gjs 1.90.1; the tool has been
+updated since, the packer behaviour below matches §7 (see R-S5-2).
+
+#### Probe transcripts (verbatim, `/tmp/opencode/m5-s5/`, 2026-12-11)
+
+Probe A — plain pack with `LICENSE` **inside** `extension/` (scratch copy of the
+tree, byte-identical to the checkout plus `LICENSE`):
+
+```
+$ cp -a extension/. /tmp/opencode/m5-s5/probeA/src/ && cp LICENSE /tmp/opencode/m5-s5/probeA/src/LICENSE
+$ find probeA/src -type f      # LICENSE, extension.js, lib/*.js (5), metadata.json,
+                               # prefs.js, schemas/gschemas.compiled, schemas/*.gschema.xml, stylesheet.css
+$ gnome-extensions pack --force --quiet --out-dir=…/probeA/out --extra-source=lib …/probeA/src
+pack-exit=0
+$ unzip -Z1 …/probeA/out/opencode-limits@malyshevio.github.io.shell-extension.zip
+metadata.json
+schemas/
+schemas/org.gnome.shell.extensions.opencode-limits.gschema.xml
+lib/
+lib/signin.js
+lib/usage.js
+lib/keys.js
+lib/oauth.js
+lib/client.js
+stylesheet.css
+prefs.js
+extension.js
+                                        # → LICENSE NOT shipped (stray file filtered;
+                                        #   research §7 confirmed on 51.2)
+```
+
+Probe B — same tree + `--extra-source=LICENSE`:
+
+```
+$ gnome-extensions pack --force --quiet --out-dir=…/probeB/out --extra-source=lib --extra-source=LICENSE …/probeB/src
+pack-exit=0
+$ unzip -Z1 …/probeB/out/…zip
+metadata.json
+schemas/
+schemas/org.gnome.shell.extensions.opencode-limits.gschema.xml
+LICENSE
+lib/
+lib/client.js
+lib/oauth.js
+lib/keys.js
+lib/usage.js
+lib/signin.js
+stylesheet.css
+prefs.js
+extension.js
+                                        # → works, but needs a copy under extension/
+```
+
+Probe C — repo-root-only `LICENSE`, `--extra-source=../LICENSE`, real checkout
+source dir:
+
+```
+$ ls extension/LICENSE                 # no such file (confirmed)
+$ gnome-extensions pack --force --out-dir=…/probeC/c1 --extra-source=lib --extra-source=../LICENSE extension
+pack-exit=0
+$ unzip -Z1 …/probeC/c1/…zip
+metadata.json
+schemas/
+schemas/org.gnome.shell.extensions.opencode-limits.gschema.xml
+LICENSE
+lib/
+lib/signin.js
+lib/client.js
+lib/keys.js
+lib/usage.js
+lib/oauth.js
+stylesheet.css
+prefs.js
+extension.js
+$ unzip -p …/probeC/c1/…zip LICENSE | sha256sum
+3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986  -
+$ sha256sum LICENSE
+3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986  LICENSE
+```
+
+Probe C variants (path-handling details that decided the guard set):
+
+```
+C1 (rerun, same command as above)  segfault exit 139 when the --out-dir does not
+                                   exist → reproduces research §7's known gotcha
+                                   (pack.sh mkdir -p's it); nothing to do with LICENSE.
+C2 cwd-independence: (cd /tmp && gnome-extensions pack --out-dir=…/c2 \
+     --extra-source=lib --extra-source=../LICENSE /abs/path/…/extension)
+                                   → pack-exit=0, same listing, LICENSE at zip root.
+                                   ⇒ ../LICENSE is resolved **relative to the source
+                                   directory**, not the cwd.
+C3 absolute path --extra-source="$PWD/LICENSE"   → pack-exit=0, same listing
+                                   (also works; not used — C keeps the plan's form).
+C4 --extra-source=../NO-SUCH-LICENSE            → **pack-exit=0, no LICENSE entry,
+                                   no warning**. The packer ignores a nonexistent
+                                   --extra-source silently ⇒ the audit REQUIRED entry
+                                   is the only real guard (why note 3 is mandatory).
+```
+
+#### `pack.sh` changes (line numbers post-edit)
+
+| Lines | Change |
+|---|---|
+| `27–28` | `LICENSE_SRC="$REPO_ROOT/LICENSE"` + `die` when it is missing (`no LICENSE at … (the release zip must ship the license)`) |
+| `48–59` | Rationale comment (probe A/B/C/C4 results, 51.2), stray-copy guard `[ ! -e "$EXT_DIR/LICENSE" ] \|\| die …`, `PACK_ARGS+=(--extra-source=../LICENSE)` |
+| `72–79` | `"LICENSE"` added to `REQUIRED` → **6** required entries |
+| `99–101` | `LICENSE` added to the whitelist case (so it is never "unexpected") |
+| `124–128` | `cmp -s <(unzip -p "$ZIP" LICENSE) "$LICENSE_SRC"` → `die` on any byte difference (catches an out-of-date/different license file, which C4 shows would otherwise be invisible) |
+| `162` | `note: LICENSE shipped from the repo root via --extra-source=../LICENSE` |
+| unchanged | `mkdir -p "$OUT_DIR"`, `lib/` non-empty gate + tree-vs-zip check, `gschemas.compiled` note, plain-pack warning, symlink warning, `--force` |
+
+**No temp copy, no `.gitignore` change:** route C needs neither, and the stray
+guard makes the A/B shape a loud failure instead of a second silent copy.
+
+#### Negative tests (all in `/tmp/opencode/m5-s5/negative/{n1..n4}`, scratch repo copies; the real repo was not mutated)
+
+```
+========== N1: repo-root LICENSE missing ==========
+FAIL: no LICENSE at /tmp/opencode/m5-s5/negative/n1/LICENSE (the release zip must ship the license)
+pack-exit=1
+
+========== N2: packer ships no LICENSE (PACK_ARGS line dropped), audit must fail ==========
+OK: packed …/n2/dist/…
+zip contents:
+metadata.json
+schemas/
+schemas/org.gnome.shell.extensions.opencode-limits.gschema.xml
+lib/
+…
+extension.js
+FAIL: zip audit: missing required entries:
+  - LICENSE
+pack-exit=1
+
+========== N3: stray extension/LICENSE (drift trap) ==========
+OK: checkout schema compiled (…)
+FAIL: stray /tmp/opencode/m5-s5/negative/n3/extension/LICENSE: the packer filters it, so it would silently not ship; the license lives at the repo root only (shipped via --extra-source)
+pack-exit=1
+
+========== N4: shipped LICENSE bytes differ from repo LICENSE ==========
+…
+FAIL: zip audit: shipped LICENSE is not byte-identical to /tmp/opencode/m5-s5/negative/n4/LICENSE (canonical license text lives at the repo root)
+pack-exit=1
+```
+
+#### Release artifact
+
+```
+$ rm -f dist/opencode-limits@malyshevio.github.io.shell-extension.zip && ./scripts/pack.sh
+OK: checkout schema compiled (/home/god/github.com/malyshevio/gnome-shell-opencode-indicator/extension/schemas/gschemas.compiled)
+OK: packed /home/god/github.com/malyshevio/gnome-shell-opencode-indicator/dist/opencode-limits@malyshevio.github.io.shell-extension.zip
+note: schemas/gschemas.compiled is not in the zip (optional: install auto-compiles it)
+note: lib/ shipped via --extra-source=lib
+warning: plain 'gnome-extensions pack extension/' omits lib/ and
+         produces a zip that cannot load (ES module imports);
+         ./scripts/pack.sh is the supported packaging path.
+note: LICENSE shipped from the repo root via --extra-source=../LICENSE
+OK: zip audit passed (6 required entries present, nothing unexpected)
+… install hints + symlink warning (unchanged, S2 wording) …
+pack-exit=0
+
+$ sha256sum dist/opencode-limits@malyshevio.github.io.shell-extension.zip
+769e6732f76155719e9dac8f1d2af87d9049feb1d573bbc639975e542504760e  dist/opencode-limits@malyshevio.github.io.shell-extension.zip
+$ stat -c '%s bytes, mtime %y' …
+56576 bytes, mtime 2026-12-11 18:34:21.989297107 +0500
+$ unzip -t … | tail -1
+No errors detected in compressed data of dist/opencode-limits@malyshevio.github.io.shell-extension.zip.
+
+$ grep -x LICENSE /tmp/opencode/m5-s5/zip-listing.txt
+LICENSE
+LICENSE-IN-ZIP-OK
+
+$ unzip -p …zip LICENSE | sha256sum   → 3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986
+$ sha256sum LICENSE                   → 3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986
+$ unzip -p …zip LICENSE | wc -l       → 674
+```
+
+**Content identity across runs (R-S5-1 evidence):** three consecutive
+`./scripts/pack.sh` runs produced **different zip sha256**
+(`0de7b0be…`, `68e11d32…`, `045fa3ac…`, `769e6732…`) while the per-entry content
+hashes were **identical** (`diff` of two per-entry `sha256` manifests →
+`CONTENT-IDENTICAL`); `unzip -Z -T` shows the packer stamps the `schemas/`
+**directory entry** mtime at pack time (`20261211.183338`), which is the only
+variable. The zip is therefore not byte-reproducible, but it is
+content-reproducible.
+
+#### Final zip listing — every entry, purpose, type, licence header
+
+`unzip -Z1` (13 entries, 6 files + 5 modules + 2 dirs + LICENSE = 166 573 bytes
+uncompressed / 54 284 compressed). Types from `file -b` on an extracted copy
+(`/tmp/opencode/m5-s5/file-types.txt`; `diff -r` of the extract vs
+`extension/` → only `Only in extract: LICENSE`, i.e. the zip ships the checkout
+bytes exactly).
+
+| # | Entry | Purpose | `file(1)` | SPDX header in shipped copy |
+|---|---|---|---|---|
+| 1 | `metadata.json` | extension manifest: uuid `opencode-limits@malyshevio.github.io`, name, description, `shell-version` 45–51, url, `settings-schema`; no `session-modes`, no `version` | JSON text data | n/a — JSON has no comment syntax (S1 note 2); `LICENSE` + description cover it |
+| 2 | `schemas/` | directory entry for the schema, required for install-time compile | dir | — |
+| 3 | `schemas/org.gnome.shell.extensions.opencode-limits.gschema.xml` | the 7-key GSettings schema (`<schema-id>.gschema.xml` per EGO); compiles strict | XML 1.0 document, ASCII text | `<!-- Copyright … / SPDX-License-Identifier: GPL-3.0-or-later -->` on lines 2–3 (D1) |
+| 4 | `LICENSE` | full GNU GPL v3 text, 674 lines, byte-identical to repo root; `--extra-source=../LICENSE` | ASCII text | the licence text itself |
+| 5 | `lib/` | directory entry for the module tree (gate: non-empty `lib/`) | dir | — |
+| 6 | `lib/client.js` | HTTP client for `GET https://opencode.ai/inference/go/v1/usage` (timeouts, abort) | JavaScript source, UTF-8 | `// Copyright …` + `// SPDX-…` lines 1–2 |
+| 7 | `lib/keys.js` | key resolver: settings → OAuth session → `auth.json`/service/`account.json` auto-detect | JavaScript source, UTF-8 | lines 1–2 |
+| 8 | `lib/oauth.js` | device-flow (RFC 8628) primitives + token refresh | JavaScript source, UTF-8 | lines 1–2 |
+| 9 | `lib/signin.js` | prefs "OpenCode account" row, flow orchestration, `ACCOUNT_STRINGS` | JavaScript source, UTF-8 | lines 1–2 |
+| 10 | `lib/usage.js` | payload parsing/classification, window labels, countdown + tooltip formatting | JavaScript source, UTF-8 | lines 1–2 |
+| 11 | `stylesheet.css` | popup/panel styling (bar colours, crit/warn/normal) | Unicode text, UTF-8 | `/* Copyright … * SPDX-… */` lines 1–2 |
+| 12 | `prefs.js` | `ExtensionPreferences` window (account, API key, polling, display) | JavaScript source, UTF-8 | lines 1–2 |
+| 13 | `extension.js` | the `Extension` subclass: indicator, popup, 3 bars, poll timer/backoff, lifecycle | JavaScript source, UTF-8 | lines 1–2 |
+
+EGO "no unnecessary files" check: **no** `tests/`, `scripts/`, `docs/`, `po/`/
+`locale/`, `gschemas.compiled`, `.git*`, editor droppings, build artifacts or
+binaries — every entry above is required at runtime or by the guidelines
+(K1 = pass; K2 = pass, LICENSE present). `unzip -t` clean.
+
+**Fresh-eyes notes (checked, no action):** the schema `.xml` ships the
+`gschemas.compiled`-free form and install compiles it (research §7); the two
+directory entries are the packer's own and are whitelisted; `stylesheet-*.css`
+variants are whitelisted but not produced (no variant files exist);
+`metadata.json` `shell-version` 45–51 was not re-checked against "stable only"
+here — that is S8's upload-day gate.
+
+#### Verification transcript (repo, 2026-12-11)
+
+```
+$ bash -n scripts/pack.sh && echo BASH-N-OK          → BASH-N-OK
+$ for f in extension/extension.js extension/prefs.js extension/lib/*.js; do node --check "$f"; done
+                                                    → 7/7 OK
+$ xmllint --noout extension/schemas/*.gschema.xml   → XML-WELLFORMED
+$ glib-compile-schemas --strict extension/schemas   → SCHEMA-STRICT-OK
+$ glib-compile-schemas --strict /tmp/opencode/m5-s5/extract/schemas
+                                                    → SCHEMA-STRICT-OK (zip content)
+$ for t in usage keys oauth oauth-manager signin prefs-account; do gjs -m tests/$t-test.js; done
+   usage ALL PASS · keys ALL PASS · oauth ALL PASS · oauth-manager ALL PASS
+   signin ALL PASS · prefs-account ALL PASS          → 6/6, exit 0
+$ ./scripts/pack.sh                                  → pack-exit=0, 6 required entries
+$ grep -n 'gsettings\|dconf\|GSETTINGS' scripts/pack.sh → no hit (NO-SETTINGS-READS)
+```
+
+Evidence files: `/tmp/opencode/m5-s5/{zip-listing.txt,zip-sha256.txt,
+final-manifest.txt,file-types.txt,pack-final.log}`, probes
+`/tmp/opencode/m5-s5/probe{A,B,C}/`, negatives
+`/tmp/opencode/m5-s5/negative/{n1..n4}/`, extracted zip
+`/tmp/opencode/m5-s5/extract/`.
+
+#### Reported for the planner / S8 / S9
+
+- **R-S5-1 (must be pinned at publish time):** the zip is **not byte-reproducible**
+  — the packer writes the `schemas/` directory-entry mtime at pack time, so
+  every `pack.sh` run changes the zip sha256 (four distinct shas observed over
+  four runs, identical content). S8 must publish **exactly** the artifact whose
+  sha it records (`769e6732…` as of this task) and must not repack after
+  pinning; if a repack happens, S8/S9 must re-pin. A content manifest
+  (`final-manifest.txt`: per-entry `sha256`) is stable and is the right cross-check
+  for S7's "installed tree == zip listing".
+- **R-S5-2 (unverified on older packers, tool-version delta):** probe C's
+  `..`-path normalisation and "nonexistent `--extra-source` is ignored silently"
+  were verified on **gnome-extensions 51.2** only; 45–48 behaviour is
+  unverified (research §7 was verified on 51.1 — the tool has since been
+  updated on this machine). This affects only the maintainer's `pack.sh` run,
+  not the shipped zip (which is tool-version independent), and any silent
+  regression fails the `REQUIRED` audit. Research §7's version provenance could
+  be refreshed by the planner.
+- **R-S5-3 (doc nit, not edited — outside S5's target files):** `README.md:356`
+  says `pack.sh` "audited zip (ships lib/)" — it now also ships `LICENSE` from
+  the repo root. One-line touch-up for the orchestrator/S4 if wanted; no
+  functional impact.
+- **CHANGELOG:** no entry owed — `pack.sh` is developer-facing and the artifact's
+  contents change is a build/release detail, not user-visible behaviour (the
+  LICENSE itself was recorded in S1). Say so at the release commit.
+- **Secrets:** zero key material touched (pack.sh reads no settings and no
+  credentials; probes used file listings only). **Zero `opencode.ai` traffic**
+  (no network path exercised). No git commands run; `extension/` is unchanged
+  apart from the gitignored regenerated `extension/schemas/gschemas.compiled`.
+- Ready for **S6** (K1–K3 evidence = this section) and **S7** (install smoke of
+  `769e6732…`; note the zip may be repacked before then — re-read the sha from
+  `dist/` at run time rather than hardcoding it).

@@ -24,6 +24,8 @@ command -v glib-compile-schemas >/dev/null || die "glib-compile-schemas not foun
 command -v unzip >/dev/null || die "unzip not found in PATH"
 [ -f "$EXT_DIR/metadata.json" ] || die "no metadata.json in $EXT_DIR (wrong repo root?)"
 [ -d "$EXT_DIR/schemas" ] || die "no schemas/ dir in $EXT_DIR"
+LICENSE_SRC="$REPO_ROOT/LICENSE"
+[ -f "$LICENSE_SRC" ] || die "no LICENSE at $LICENSE_SRC (the release zip must ship the license)"
 
 # Keep the checkout's schema compiled so the dev symlink (install-dev.sh) has
 # a usable gschemas.compiled. The compiled file is not shipped in the zip:
@@ -43,6 +45,19 @@ if [ -d "$EXT_DIR/lib" ] && [ -n "$(find "$EXT_DIR/lib" -type f -print -quit)" ]
     LIB_SHIPPED=1
 fi
 
+# LICENSE ships from the repo root, not from extension/: the packer keeps only
+# its fixed set (extension.js, metadata.json, prefs.js, stylesheet*.css,
+# schemas/*.gschema.xml) and filters everything else, so a plain
+# extension/LICENSE would be ignored silently (probe A, gnome-extensions 51.2,
+# 2026-12-11: not in the listing). --extra-source=../LICENSE is resolved
+# relative to the source directory and lands at the zip root byte-identically
+# (probe C). Probe B (copy under extension/ + --extra-source=LICENSE) also works
+# but would make LICENSE a second, drifting copy — canonical text stays at the
+# repo root. A nonexistent --extra-source is ignored by the packer (probe C4,
+# exit 0, no entry), hence the explicit guard above and the ZIP audit below.
+[ ! -e "$EXT_DIR/LICENSE" ] || die "stray $EXT_DIR/LICENSE: the packer filters it, so it would silently not ship; the license lives at the repo root only (shipped via --extra-source)"
+PACK_ARGS+=(--extra-source=../LICENSE)
+
 # gnome-extensions pack segfaults (exit 139) when --out-dir does not exist
 # (verified 2026-12-09, gnome-extensions 51.1) — create it up front.
 mkdir -p "$OUT_DIR" || die "cannot create $OUT_DIR"
@@ -60,6 +75,7 @@ REQUIRED=(
     "prefs.js"
     "stylesheet.css"
     "$SCHEMA_XML"
+    "LICENSE"
 )
 
 missing=""
@@ -82,7 +98,7 @@ while IFS= read -r entry; do
             ;;
         metadata.json|extension.js|prefs.js|"$SCHEMA_XML"|\
         stylesheet.css|stylesheet-dark.css|stylesheet-light.css|\
-        schemas/gschemas.compiled) ;;
+        LICENSE|schemas/gschemas.compiled) ;;
         po/*|locale/*) ;;
         lib/*) [ "$LIB_SHIPPED" = 1 ] || unexpected="$unexpected
   - $entry (empty lib/ must not ship)" ;;
@@ -100,6 +116,15 @@ if [ -n "$unexpected" ]; then
     echo "zip contents:"
     echo "$LISTING"
     die "zip audit: unexpected entries (docs/, scripts/, editor droppings and other junk must not ship):$unexpected"
+fi
+
+# The packer ignores a nonexistent --extra-source without a word (probe C4), and
+# a different-file entry would be equally invisible, so compare the shipped
+# license bytes with the canonical repo LICENSE.
+if ! cmp -s <(unzip -p "$ZIP" LICENSE) "$LICENSE_SRC"; then
+    echo "zip contents:"
+    echo "$LISTING"
+    die "zip audit: shipped LICENSE is not byte-identical to $LICENSE_SRC (canonical license text lives at the repo root)"
 fi
 
 # extension.js imports ./lib/*.js as ES modules, so a lib/ file that does not
@@ -134,6 +159,7 @@ if [ "$LIB_SHIPPED" = 1 ]; then
 else
     echo "note: lib/ not shipped (extension/lib/ absent or empty)"
 fi
+echo "note: LICENSE shipped from the repo root via --extra-source=../LICENSE"
 echo "OK: zip audit passed (${#REQUIRED[@]} required entries present, nothing unexpected)"
 
 echo ""

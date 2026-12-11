@@ -353,7 +353,7 @@ gnome-shell-opencode-indicator/
 │   ├── install-dev.sh         # symlink the checkout + compile schemas
 │   ├── reload.sh              # disable/enable + GetExtensionErrors check
 │   ├── devkit.sh              # nested shell session for JS changes
-│   └── pack.sh                # audited zip (ships lib/) — the packaging path
+│   └── pack.sh                # audited zip (ships lib/ + LICENSE) — the packaging path
 ├── tests/                     # gjs -m suites + key-resolver fixtures (never shipped)
 │   ├── usage-test.js          # bars, countdown, hints, backoff, tooltip
 │   ├── keys-test.js           # resolver chain over fixtures
