@@ -64,14 +64,14 @@ export default class OpenCodeLimitsPreferences extends ExtensionPreferences {
             description: 'Paste an API key from the OpenCode Console.',
         });
         const keyRow = new Adw.PasswordEntryRow({
-            title: 'API Key',
+            title: 'API key',
         });
         settings.bind('api-key', keyRow, 'text', Gio.SettingsBindFlags.DEFAULT);
         keyGroup.add(keyRow);
 
         const autoDetectRow = new Adw.SwitchRow({
             title: 'Auto-detect API key',
-            subtitle: 'Use a key from a local OpenCode installation when no key is set manually.',
+            subtitle: 'Only used when no API key is set manually and no OpenCode account is signed in.',
         });
         settings.bind('key-auto-detect', autoDetectRow, 'active', Gio.SettingsBindFlags.DEFAULT);
         keyGroup.add(autoDetectRow);
@@ -88,7 +88,7 @@ export default class OpenCodeLimitsPreferences extends ExtensionPreferences {
             }),
             digits: 0,
             title: 'Polling interval (seconds)',
-            subtitle: 'Minimum 60 seconds (1 minute). Takes effect in a later milestone.',
+            subtitle: 'Minimum 60 seconds (1 minute). Changes take effect immediately.',
         });
         settings.bind('polling-interval', intervalRow, 'value', Gio.SettingsBindFlags.DEFAULT);
         pollingGroup.add(intervalRow);

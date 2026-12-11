@@ -305,20 +305,32 @@ change (see note 3).
 
 **Acceptance criteria:**
 
-- [ ] `grep -n 'later milestone' extension/prefs.js` prints nothing and the
-      new subtitle appears exactly as pinned.
-- [ ] `grep -n '51\.1' scripts/pack.sh` shows the version **only** (a) inside
+- [x] `grep -n 'later milestone' extension/prefs.js` prints nothing and the
+      new subtitle appears exactly as pinned. — verified: `SUBTITLE-FIXED`,
+      `prefs.js:91` is byte-exactly
+      `'Minimum 60 seconds (1 minute). Changes take effect immediately.'`.
+- [x] `grep -n '51\.1' scripts/pack.sh` shows the version **only** (a) inside
       the "(observed on gnome-extensions 51.1)" parenthetical of the warning
       and (b) in existing "verified … 51.1" provenance comments (e.g. line 47)
       — never as a version claim in user-facing echo text. The warning echo
-      block itself contains exactly one `51.1`, inside the parenthetical.
-- [ ] The sweep table exists in "Coder feedback" and covers all user-visible
+      block itself contains exactly one `51.1`, inside the parenthetical. —
+      verified: 3 hits total — `:31` and `:47` (comment provenance, "verified
+      2026-12-09") and `:147` the parenthetical; `grep -n '^echo.*51\.1'` → 1
+      hit (`:147`).
+- [x] The sweep table exists in "Coder feedback" and covers all user-visible
       strings (every `set_text`/`title:`/`subtitle:`/`label:`/template-literal
       display string in `extension.js`, `prefs.js`, `lib/signin.js`,
       `lib/usage.js`); every row is `accurate`, `fixed`, or `reported` — none
-      left blank.
-- [ ] Zero changes to popup error-row strings (git diff of `extension.js`
-      shows no string-literal diffs) and all `gjs -m` suites `ALL PASS`.
+      left blank. — verified: 58-row table in "Coder feedback" S2 — 55
+      user-visible rows (50 `accurate`, 4 `fixed`, 1 `reported`) + 3 rows
+      recorded as developer-facing ("not user-visible"); no blank verdicts
+      (`grep`-counted on the table).
+- [x] Zero changes to popup error-row strings (git diff of `extension.js`
+      shows no string-literal diffs) and all `gjs -m` suites `ALL PASS`. —
+      verified without git (per the task brief): md5 before/after shows
+      `extension.js` and all five `lib/*.js` **byte-identical** (only
+      `prefs.js` + `pack.sh` changed), frozen-contract check 9/9 PASS
+      (`FROZEN-HINTS-ALL-PASS`), 6/6 `gjs -m` suites `ALL PASS`.
 
 **Verification (runnable):**
 
@@ -1018,3 +1030,227 @@ id=org.gnome.shell.extensions.opencode-limits`.
 - No runtime reload was needed (comment-only edits, plan "Dev loop: none"); the
   gjs suites and `pack.sh` cover it. Zero `opencode.ai` traffic, zero secrets
   touched.
+
+### S2 — Strings review: two stale strings + full sweep — ✅ done (verified 2026-12-11)
+
+**Pinned fix 1 — `extension/prefs.js:91`** (subtitle of the polling `Adw.SpinRow`),
+before → after (byte-exact):
+
+```
+-            subtitle: 'Minimum 60 seconds (1 minute). Takes effect in a later milestone.',
++            subtitle: 'Minimum 60 seconds (1 minute). Changes take effect immediately.',
+```
+
+`grep -n 'later milestone' extension/prefs.js` → no output (`SUBTITLE-FIXED`);
+`grep -n 'Changes take effect immediately' extension/prefs.js` → `91:`.
+Accurate because `changed::polling-interval` → `_armTimer()` (`extension.js:304–305`
+→ `:430`) re-arms the one-shot source on every edit, so the very next poll already
+uses the new value. No milestone is pending.
+
+**Pinned fix 2 — `scripts/pack.sh:145–147`**, before (2 echo lines carrying the
+version inline) → after (3 echo lines, version demoted to an "observed on"
+parenthetical):
+
+```
++echo "Note: do not install the zip over the dev symlink: gnome-extensions"
++echo "install --force empties the symlink target (your checkout!) before"
++echo "replacing the link (observed on gnome-extensions 51.1)."
+```
+
+`grep -n '^echo.*51\.1' scripts/pack.sh` → exactly 1 hit (`147`, inside the
+parenthetical); `grep -n '51\.1' scripts/pack.sh` → `31`, `47` (both `#` provenance
+comments, "verified 2026-12-09") and `147`. `bash -n scripts/pack.sh` → OK; the
+script's own output now prints the new block verbatim (see transcript).
+
+**Two further one-line prefs fixes from the sweep** (non-contract strings, listed
+here — note 3's "fix one-line-each and list them"; nothing in `extension.js` or
+`lib/` was touched, so the frozen rows and the popup strings are untouched):
+
+| Was | Now | `prefs.js` | Why |
+|---|---|---|---|
+| `title: 'API Key'` | `title: 'API key'` | `:67` | Case inconsistency with the group title `API key` (`:63`) and GNOME HIG sentence case (title-capitalisation is `API key`, not `API Key`). No test/harness assertion references it (`grep -rn 'API Key' tests/ scripts/` → empty). |
+| `subtitle: 'Use a key from a local OpenCode installation when no key is set manually.'` | `subtitle: 'Only used when no API key is set manually and no OpenCode account is signed in.'` | `:74` | The old text was **inaccurate**: auto-detect is skipped not only when a manual key exists but also when a signed-in session exists (`lib/keys.js:77–92`: manual key → OAuth session → auto-detect). A signed-in user with no manual key read a promise the resolver does not keep. |
+
+**Full user-visible strings sweep (58 rows: 55 user-visible + 3 recorded as
+developer-facing).** Scope: every display string in
+`extension/extension.js`, `extension/prefs.js`, `extension/lib/usage.js`
+(`statusHint` / `tooltipText` / `WINDOW_LABELS` / suffix+countdown formatters) and
+`extension/lib/signin.js` (`ACCOUNT_STRINGS` + the two formatted hints), plus the
+two fixed strings and `pack.sh`'s user-facing echo text. Verdicts: `accurate` =
+checked, no change; `fixed` = changed in this task; `reported` = judged wrong or
+awkward but deliberately **not** changed (frozen contract / needs planner
+sign-off). Icon names and CSS classes are not user-visible text and are out of
+scope. Line numbers are post-edit.
+
+| # | String (verbatim) | Location | Verdict | Note |
+|---|---|---|---|---|
+| 1 | `5-hour` | `extension.js:36` | accurate | rolling-window bar title; identical to `usage.js:29` and the Console's 5-hour window |
+| 2 | `Weekly` | `extension.js:37` | accurate | |
+| 3 | `Monthly` | `extension.js:38` | accurate | |
+| 4 | `OpenCode Limits` | `extension.js:199` | accurate | panel button accessible name; identical to `metadata.json` `name` |
+| 5 | `Preferences` | `extension.js:271` | accurate | menu action opening the prefs window; consistent with the hint "Sign in again in Preferences" (`:62`) |
+| 6 | `No API key configured` | `extension.js:45` | accurate (frozen) | sprint-002 S5 row `none` |
+| 7 | `Key expired or invalid` | `extension.js:46` | accurate (frozen) | rows `auth-expired` (all non-OAuth sources) |
+| 8 | `OpenCode Go subscription required` | `extension.js:47` | accurate (frozen) | row `entitlement` |
+| 9 | `Network error` | `extension.js:48` | accurate (frozen) | both `network-error` rows |
+| 10 | `Service error` | `extension.js:49`, fallback `:915` | accurate (frozen) | row `http-error`; also the unknown-kind fallback |
+| 11 | `Unexpected server response` | `extension.js:50` | accurate (frozen) | row `bad-payload` |
+| 12 | `Sign-in expired or invalid` | `extension.js:59` | accurate | sprint-003 S4 pinned OAuth-source pair (outside the sprint-002 frozen set, unchanged) |
+| 13 | `Sign in again in Preferences` | `extension.js:62` | accurate | same pair; remedy is a re-sign-in, not a new key |
+| 14 | `resets in ${formatCountdown(…)}` | `extension.js:849–850` | **reported** | normal values read well (`resets in 45m`); at the reset instant / missing timestamp it renders `resets in now` / `resets in unknown` — see R1 below |
+| 15 | `–` (suffix) | `extension.js:899` | accurate | zeroed-bar placeholder; `0% left` would be a false claim (sprint-002 S5) |
+| 16 | `–` (countdown) | `extension.js:900` | accurate | same rule |
+| 17 | `unknown` (tooltip absolute time) | `extension.js:557` | accurate | same token as the countdown fallback |
+| 18 | `${text} · ${absoluteTime}` (tooltip tail) | `extension.js:548` | accurate | separator + locale-safe `Intl` medium date/short time |
+| 19 | `Set an API key in Preferences` | `usage.js:173` | accurate (frozen) | sprint-002 S5 hint `none` |
+| 20 | `Create a new key in the OpenCode Console` | `usage.js:177` | accurate (frozen) | hints `auth-expired` (settings / auth-json / service) |
+| 21 | `Legacy OpenCode login key expired — create a new key` | `usage.js:176` | accurate (frozen) | hint `auth-expired` + `account-json`; em dash exact (U+2014) |
+| 22 | `Will retry automatically` | `usage.js:179` | accurate (frozen) | hint `network-error`, no cache |
+| 23 | `Showing last data` | `usage.js:179` | accurate (frozen) | hint `network-error`, cached bars kept |
+| 24 | `HTTP ${httpStatus}` | `usage.js:181` | accurate (frozen) | hint `http-error`, e.g. `HTTP 503` |
+| 25 | `''` (empty hint) | `usage.js:185` | accurate (frozen) | `entitlement` and `bad-payload` rows carry no hint (the row hides) |
+| 26 | `5-hour` / `Weekly` / `Monthly` (`WINDOW_LABELS`) | `usage.js:28–32` | accurate | tooltip labels; duplicates rows 1–3 by design (`tightestWindow().label`) |
+| 27 | `unknown` | `usage.js:85` | accurate | countdown token for a missing/unparseable `resetsAt` (frozen contract) |
+| 28 | `now` | `usage.js:88` | accurate | countdown token for a past reset time (frozen contract) — composes awkwardly, R1 |
+| 29 | `<1m` | `usage.js:91` | accurate | sub-minute countdown (frozen contract) |
+| 30 | `${percent}% used` | `usage.js:212` | accurate | `show-consumption` on (default), unrounded passthrough |
+| 31 | `${left}% left` | `usage.js:214` | accurate | `show-consumption` off, clamped 0–100 |
+| 32 | `Tightest limit — ${label}: ${percent}% used · resets in ${countdown}` | `usage.js:275–276` | accurate | sprint-004 decision 5 wording, byte-asserted by `usage-test`; deliberately always states **used** even in `% left` mode; shares R1 |
+| 33 | `approve/…` parse errors (`parseUsage: …` ×7) | `usage.js:46–63` | not user-visible | thrown only, caught by `classifyResponse`; never rendered — developer diagnostics |
+| 34 | `crit` / `warn` / `normal` (levels) | `usage.js:225–230` | not user-visible | internal enum mapped to CSS classes |
+| 35 | `OpenCode account` (group title) | `prefs.js:41` → `signin.js:73` | accurate | sprint-003 exact strings |
+| 36 | `OpenCode account` (row title) | `prefs.js:44` → `signin.js:74` | accurate | sprint-003 exact strings |
+| 37 | `Sign in with OpenCode…` | `prefs.js:49` → `signin.js:75` | accurate | U+2026 (asserted by `prefs-account-test`); ellipsis = GTK convention for an action that leaves the window (browser) |
+| 38 | `Sign out` | `prefs.js:54` → `signin.js:76` | accurate | |
+| 39 | `Not signed in` | `prefs.js:161` → `signin.js:77` | accurate | |
+| 40 | `Signed in` | `signin.js:78` | accurate | derived from `oauth-refresh-token !== ''` |
+| 41 | `Waiting for browser…` | `signin.js:79` | accurate | U+2026, flow running + browser launched |
+| 42 | `Waiting for approval…` | `signin.js:80` | accurate | flow running, browser launch failed (polling continues) |
+| 43 | `Sign-in failed` | `signin.js:81` | accurate | terminal flow error; no error body echoed |
+| 44 | `Sign-in timed out` | `signin.js:82` | accurate | device code's TTL expired unapproved |
+| 45 | `Approval code: ${userCode}` | `signin.js:136` | accurate | display material by design (user code only) |
+| 46 | `${verificationUri} (code ${userCode})` | `signin.js:130` | accurate | manual fallback when no browser could be opened |
+| 47 | `API key` (group title) | `prefs.js:63` | accurate | |
+| 48 | `Paste an API key from the OpenCode Console.` | `prefs.js:64` | accurate | group description carries the paste hint (sprint-001 S6 deviation A) |
+| 49 | `API key` (row title) | `prefs.js:67` | **fixed** | was `API Key` — now matches the group title + HIG sentence case |
+| 50 | `Auto-detect API key` | `prefs.js:73` | accurate | |
+| 51 | `Only used when no API key is set manually and no OpenCode account is signed in.` | `prefs.js:74` | **fixed** | was inaccurate about the sign-in step of the resolver chain |
+| 52 | `Polling` | `prefs.js:80` | accurate | |
+| 53 | `Polling interval (seconds)` | `prefs.js:90` | accurate | schema unit is seconds (60–3600), matches the `SpinRow` adjustment |
+| 54 | `Minimum 60 seconds (1 minute). Changes take effect immediately.` | `prefs.js:91` | **fixed** | pinned fix 1 |
+| 55 | `Display` | `prefs.js:97` | accurate | |
+| 56 | `Show consumption` | `prefs.js:100` | accurate | matches schema summary "Show consumption (percent used) instead of remaining"; live switch (`changed::show-consumption`) |
+| 57 | 3-line symlink warning (`Note: do not install the zip over the dev symlink: …`) | `pack.sh:145–147` | **fixed** | pinned fix 2 |
+| 58 | build output (`OK:`/`note:`/`warning: plain 'gnome-extensions pack extension/' …`, install commands) | `pack.sh:33–148` | not user-visible | developer/build diagnostics, not UI; commands verified in research §7 |
+
+Count for the acceptance box: **55 user-visible string rows** = **50 `accurate` +
+4 `fixed`** (#49, #51, #54, #57) **+ 1 `reported`** (#14) — no row is blank. Three
+further rows (#33, #34, #58) are explicitly recorded as developer-facing
+(never rendered as UI text) and carry the verdict `not user-visible`. Frozen
+sprint-002 rows #6–#11, #19–#25: untouched and re-verified byte-identical
+(below).
+
+**R1 — reported, not fixed (needs planner sign-off):** `resets in ${countdown}`
+(`extension.js:850`) and its tooltip twin (`usage.js:275–276`) produce
+`resets in now` / `resets in unknown` at the reset instant or when `resetsAt` is
+missing/unparseable. The awkwardness is in the **composition**, but both tokens and
+the full tooltip string are byte-asserted contracts (`tests/usage-test.js`:
+`formatCountdown` table + `tooltipText-unparseable-reset-unknown`), so rewording
+without a plan change would edit frozen expectations — left alone per note 3.
+Planner options: (a) accept (edge-only, one poll tick), (b) special-case the
+composition ("resetting now" / "reset time unknown") with the two test
+expectations updated, (c) leave to a later milestone.
+
+**Observations, no action taken** (accurate as-is; recorded so the planner sees
+they were considered): (i) the popup action says `Preferences`, the shell's own
+menus say `Settings` — both understood, renaming is a product-naming decision;
+(ii) `Show consumption` has no subtitle explaining that OFF means `N% left` (the
+schema description says it, the prefs row does not) — an enhancement, not an
+inaccuracy; (iii) error-state tooltips deliberately repeat the status row's primary
+label rather than the numbers (`extension.js:541–543`) — intentional.
+
+**Frozen-contract check (all 8 sprint-002 S5 error rows, primary + hint).**
+`extension.js` and all five `lib/*.js` are **byte-identical** to their pre-task
+state (`md5sum -c` on the before-snapshot: 6/6 `OK`; only `prefs.js` and
+`pack.sh` report `FAILED`, i.e. changed). Hints re-asserted by a throwaway
+`gjs` script (`/tmp/opencode/m5-s2/frozen-check.js`, imports the shipped
+`usage.js`): 9 cases / 9 `PASS` → `FROZEN-HINTS-ALL-PASS`, including
+`Legacy OpenCode login key expired — create a new key` (em dash) and both empty
+hints. Primary labels checked by exact-literal grep on `extension.js`:
+`'No API key configured'` 1, `'Key expired or invalid'` 1,
+`'OpenCode Go subscription required'` 1, `'Network error'` 1, `'Service error'` 2
+(`STATUS_LABELS` + the unknown-kind fallback), `'Unexpected server response'` 1,
+plus the sprint-003 OAuth pair `'Sign-in expired or invalid'` 1 and
+`'Sign in again in Preferences'` 1 — every count is the expected one, no text
+changed.
+
+**Verification transcript (repo root, 2026-12-11):**
+
+```
+$ grep -n 'later milestone' extension/prefs.js && echo FAIL || echo SUBTITLE-FIXED
+SUBTITLE-FIXED
+$ grep -n "Takes effect in a later milestone\|Changes take effect immediately" extension/prefs.js
+91:            subtitle: 'Minimum 60 seconds (1 minute). Changes take effect immediately.',
+$ grep -n '51\.1' scripts/pack.sh
+31:# install time (verified 2026-12-09, GNOME 51.1).
+47:# (verified 2026-12-09, gnome-extensions 51.1) — create it up front.
+147:echo "replacing the link (observed on gnome-extensions 51.1)."
+$ grep -n '^echo.*51\.1' scripts/pack.sh      # exactly 1 hit, parenthetical
+147:echo "replacing the link (observed on gnome-extensions 51.1)."
+
+$ node --check extension/prefs.js && echo NODE-CHECK-OK
+NODE-CHECK-OK
+$ for f in extension/extension.js extension/prefs.js extension/lib/*.js; do node --check "$f"; done   # 7/7 silent
+$ bash -n scripts/pack.sh && echo BASH-N-OK
+BASH-N-OK
+
+$ gjs -m tests/{usage,keys,oauth,oauth-manager,signin,prefs-account}-test.js
+usage ALL PASS / keys ALL PASS / oauth ALL PASS / oauth-manager ALL PASS
+signin ALL PASS / prefs-account ALL PASS                          # 6/6, exit 0
+$ gjs -m /tmp/opencode/m5-s2/frozen-check.js
+PASS none -> "Set an API key in Preferences" … PASS bad-payload -> ""
+FROZEN-HINTS-ALL-PASS
+
+$ ./scripts/pack.sh | tail -12
+OK: zip audit passed (5 required entries present, nothing unexpected)
+Zip: …/dist/opencode-limits@malyshevio.github.io.shell-extension.zip
+Install it with:
+  rm -f ~/.local/share/gnome-shell/extensions/opencode-limits@malyshevio.github.io   # unlink the dev symlink FIRST
+  gnome-extensions install --force --print-uuid …shell-extension.zip
+  gnome-extensions enable opencode-limits@malyshevio.github.io
+Note: do not install the zip over the dev symlink: gnome-extensions
+install --force empties the symlink target (your checkout!) before
+replacing the link (observed on gnome-extensions 51.1).
+Restore the dev symlink afterwards with:  ./scripts/install-dev.sh
+pack-exit=0
+
+$ md5sum -c /tmp/opencode/s2-md5-before.txt
+extension/extension.js: OK   lib/client.js: OK   lib/keys.js: OK   lib/oauth.js: OK
+lib/signin.js: OK            lib/usage.js: OK
+extension/prefs.js: FAILED   scripts/pack.sh: FAILED      # = exactly the 2 intended files
+
+$ redaction-safe scan (python3, values read in memory, counts only)
+patterns=2 files=4 hits=0        # key material in the changed files + evidence dir
+```
+
+**No test expectations were adjusted** — no test asserts any string this task
+changed (`grep -rn 'later milestone\|API Key\|Auto-detect\|51\.1' tests/` → empty;
+the 6 suites were green before and after).
+
+**CHANGELOG entries owed by this task** (write-set note — the orchestrator writes
+them at the release commit, v0.4.0 precedent). One "Changed" bullet would cover
+all three, suggested wording:
+
+```
+- Preferences: the polling-interval hint no longer claims a future milestone
+  (changes apply immediately); minor wording fixes to the auto-detect switch and
+  the API-key row.
+```
+
+**Remaining / manual:** the plan's "Manual (hot): reopen the prefs window and read
+the Polling group subtitle" was **not** run — prefs is hot but this is a pure
+string edit and no session was disturbed (Dev loop: none needed for text edits).
+The live read-back is already an S9 line 5 item ("Final look: prefs strings read
+correctly (Polling subtitle)") — that line now covers the three changed prefs
+strings. Zero `opencode.ai` traffic, zero secrets touched; no git commands run
+(orchestrator commits).
