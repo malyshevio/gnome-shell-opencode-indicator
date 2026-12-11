@@ -791,14 +791,29 @@ acceptance — nothing is published from this task.**
 
 **Acceptance criteria:**
 
-- [ ] The feedback contains: the verbatim upload commands, the web-route
+- [x] The feedback contains: the verbatim upload commands, the web-route
       steps, the submission text draft, and the pre-upload gate list with its
-      current state (which boxes are already true).
-- [ ] The EGO name-conflict search results are recorded (query + result
-      summary).
-- [ ] **No upload happened**: `gnome-extensions`/browser logs show no upload
+      current state (which boxes are already true). — verified: "S8" section
+      below — §A (CLI route, commands + auth verified from the 51.2 source),
+      §B (web route, form structure + the two checkbox labels), §C
+      (`shell-version` re-check), §D (submission text), §E (gate list, 15
+      rows with status + owner).
+- [x] The EGO name-conflict search results are recorded (query + result
+      summary). — verified: re-run 2026-12-11 via `extension-query`:
+      `search=opencode` → 3 pages / 23 distinct, `search=opencode limits` →
+      5 pages / 45 distinct, **0** entries whose name or UUID contains
+      "opencode" (case-insensitive); queries, counts and the full name list in
+      §E row 8 / §E.1 + `/tmp/opencode/m5-s8/name-conflict-search.txt`. Consistent
+      with S6's 23-hit record.
+- [x] **No upload happened**: `gnome-extensions`/browser logs show no upload
       call; the feedback states "NOT PUBLISHED — awaiting human decision"
-      explicitly.
+      explicitly. — verified: the only `gnome-extensions upload` invocation was
+      the *argument-validation* probe without `--accept-tos`, which exits 1
+      **before** any network I/O (`command-upload.c`: the ToS check precedes
+      `upload_extensions()`); no cached token was created
+      (`~/.cache/gnome-extensions/auth-token` still absent), no EGO session
+      exists in this task, and the public API still 404s the uuid. The section
+      opens with the explicit line.
 
 **Verification (runnable):** `git status --porcelain` (clean), the gate list
 itself, and the explicit NOT-PUBLISHED line in "Coder feedback".
@@ -2319,3 +2334,532 @@ enumeration), which is why the comparison sorts the manifests.
   automated half (D-S4-1 still stands: Extension Manager has no local-zip
   install, so the human GUI check should use the EGO/CLI route or be marked
   skipped-with-reason as the plan allows).
+
+### S8 — Publishing prep (ready-to-publish — do NOT publish) — ✅ done (verified 2026-12-11)
+
+**NOT PUBLISHED — awaiting human decision.** Nothing was uploaded through any
+route: no `gnome-extensions upload` request, no browser session, no EGO account
+used, no credential entered. The only CLI invocation was the argument-validation
+probe (no `--accept-tos` → exit 1 before any network I/O). The repo's public API
+probe still 404s the UUID (evidence in §I).
+
+**What this section is:** the ready-to-publish package — exact commands for both
+upload routes (§A, §B), the upload-day `shell-version` gate (§C), the submission
+text (§D), the gate checklist with per-row status (§E), the publish runbook
+(§F), and rejection/rollback semantics (§G). §H lists the deviations and the
+questions that belong to planning/human, not to me.
+
+#### 0. Pinned state at execution time (read-only, 2026-12-11)
+
+| Fact | Value |
+|---|---|
+| Release artifact | `dist/opencode-limits@malyshevio.github.io.shell-extension.zip` — sha256 `769e6732f76155719e9dac8f1d2af87d9049feb1d573bbc639975e542504760e`, 56 576 bytes, 13 entries, mtime `2026-12-11 18:34:21 +0500` — **unchanged since S5; the exact artifact S7 smoke-tested** (R-S7-3) |
+| Listing name | `OpenCode Limits` — 15 chars (EGO model cap 200, `sweettooth/extensions/models.py:132`) |
+| Listing description | `Shows OpenCode Go usage limits (5-hour, weekly, monthly) in the panel.` — 70 chars (EGO `description` is a `TextField`, no hard cap; guideline: "reasonable length") |
+| Name/UUID decision | **final** — `ROADMAP.md:169–171` (human, 2026-12-11): keep both, UUID is final, only the display name may change if a reviewer objects |
+| Copyright holder | `Ilya Malyshev` (LICENSE + 9 SPDX headers) — **human-confirmed**, no change |
+| `shell-version` | `["45","46","47","48","49","50","51"]`; all seven released, 52 unreleased (evidence §C) |
+| CHANGELOG | `## [Unreleased]` = "(nothing yet)" — the `1.0.0` release entry is **owed at the orchestrator's release commit** |
+| `v1.0.0` tag | **does not exist yet** — it is the orchestrator's release step (no git commands were run by this task) |
+| Developer tool | `gnome-extensions` / `gnome-shell` **51.2** (the `upload` command exists since Shell 49) |
+| EGO credentials | none cached (`~/.cache/gnome-extensions/auth-token` absent); account state unknown to me (§E row 12) |
+| S9 | **not run** (human, after the mandatory end-of-sprint re-login) |
+
+#### A. Route 1 — CLI (`gnome-extensions upload`, Shell 49+)
+
+**Prerequisites**
+
+1. An activated **extensions.gnome.org account** (e-mail confirmed) and its
+   **username or e-mail + password**. EGO uses its own login form — there is no
+   token/SSO hand-off; the CLI logs in with form credentials.
+2. `gnome-extensions` with the `upload` subcommand — Shell **49+**
+   (`gnome-extensions help upload` lists it; this machine: 51.2).
+3. The pinned zip — **`./scripts/pack.sh`'s output, not** a plain
+   `gnome-extensions pack extension/` (plain pack omits `lib/`, research §7).
+4. Acceptance of EGO's ToS (`--accept-tos` is mandatory; without it the tool
+   exits 1 before doing anything — verified, §I).
+
+**Commands, verbatim**
+
+```bash
+cd /home/god/github.com/malyshevio/gnome-shell-opencode-indicator
+ZIP=dist/opencode-limits@malyshevio.github.io.shell-extension.zip
+
+# 1. pin: must print 769e6732f761…504760e and nothing else changed
+sha256sum "$ZIP"
+
+# 2. upload (interactive credential prompt; password is not echoed)
+gnome-extensions upload --accept-tos "$ZIP"
+```
+
+Expected interaction (51.2, `command-upload.c:ensure_credentials`):
+
+```
+Login to extensions.gnome.org
+Username: <EGO username or e-mail>
+Password: <typing is hidden>
+```
+
+**What it does under the hood** (source-verified, gnome-shell 51.2
+`subprojects/extensions-tool/src/command-upload.c`): caches a login token from
+`POST https://extensions.gnome.org/api/v1/accounts/login/`
+(`token` + `expiry` → `$XDG_CACHE_HOME/gnome-extensions/auth-token`), then
+`POST https://extensions.gnome.org/api/v1/extensions` as `multipart/form-data`
+with `source=<zip>`, `shell_license_compliant=true`, `tos_compliant=true` and
+`Authorization: Token <token>`. **Success = HTTP 201 Created.**
+
+**Exit codes and output**
+
+| Code | Meaning | Output |
+|---|---|---|
+| 0 | accepted (HTTP 201) | **nothing** — the tool prints no success line and no URL |
+| 2 | login or upload failed | `Failed to get login token: <detail>` / `Failed to upload <file>: <detail>` on stderr |
+| 1 | usage error (missing `--accept-tos`, no file, `-p` together with `-P`) | usage block |
+
+⇒ **Verification of success must be done on the site** (§F step 3). This is the
+plan's one wrong assumption about the CLI (D-S8-1).
+
+**Credential handling (secrets discipline)**
+
+- Preferred: the interactive prompt (echo disabled). If stdin is not a TTY the
+  tool warns `Warning! Password will be echoed` — do not use that path in a
+  recorded terminal.
+- Non-interactive alternative: `--password-file -` (reads one line from stdin)
+  or `--password-file FILE` with a `umask 077` temp file outside the repo;
+  `--user NAME` may be added. **Never `-p`/`--password`** (visible in `ps` and
+  shell history).
+- The cached token file is a credential: never commit, copy or paste it. Delete
+  it to log out.
+- Do not run any of this with a shell tracing option (`set -x`, `bash -x`).
+
+#### B. Route 2 — web (extensions.gnome.org)
+
+1. Account: <https://extensions.gnome.org/accounts/register/> (activate via the
+   e-mail link). `/upload/` redirects to the login page without a session —
+   verified today (`302 →
+   /accounts/login/?next=/upload/`).
+2. Log in, open <https://extensions.gnome.org/upload/>.
+3. **Choose the pinned zip** — the exact file whose sha256 is
+   `769e6732…504760e`. Do not re-zip, do not “re-export” from an archive
+   manager (that can change the bytes); upload the file as it sits in `dist/`.
+4. Tick **both** checkboxes (labels are the server's, verbatim from
+   `sweettooth/extensions/serializers.py:ExtensionUploadSerializer`):
+   - “By uploading this extension I agree and verify that in any controversial
+     case regarding the compatibility of extension's license with the GNOME
+     Shell's license, the extension uploaded by me may be used by any GNOME
+     Shell user under the terms of the license used by GNOME Shell”
+   - “I agree that a staff of extensions.gnome.org website may remove, modify
+     or reassign maintainership of the extension uploaded by me”
+5. Click **Upload extension**. Both flags are required server-side; either one
+   missing is a validation error.
+6. **There is no metadata form at upload time.** The listing's name,
+   description and homepage are taken from the zip's `metadata.json`
+   (`Extension.update_from_metadata` runs on every upload:
+   `models.py:177`). Name/description/URL can be edited in place afterwards by
+   the author on the extension page (`ajax_inline_edit_view`), **but the next
+   upload resets them from `metadata.json`**.
+7. The page also advertises the `shexli` static analyzer — see F-S8-1 before
+   running it, so its stale version cutoff does not cause alarm.
+
+Web-vs-CLI: identical server path (`POST /api/v1/extensions`); the CLI is one
+command and gives an exit code, the web route gives a visible confirmation page.
+Either is acceptable; the CLI is the recommended one for the recorded runbook
+because the artifact path is explicit.
+
+#### C. Upload-day `shell-version` gate (R-S6-1 — never claim 52)
+
+Verified today (2026-12-11):
+
+```
+$ for v in 45 46 47 48 49 50 51 52 53; do curl -o /dev/null -w "$v %{http_code}\n" \
+    https://download.gnome.org/sources/gnome-shell/$v/; done
+45 200  46 200  47 200  48 200  49 200  50 200  51 200  52 404  53 404
+$ curl -s https://download.gnome.org/sources/gnome-shell/51/ | grep -o '51\.[0-9]*\.tar.xz' | sort -V | tail -1
+51.2.tar.xz
+```
+
+45–51 are all released stable series; 52 has no release directory; the dev
+machine runs 51.2. **Re-run the loop on the upload day** and apply the rule:
+
+- 52 still absent → upload `["45"…"51"]` unchanged.
+- 52 present → **still upload 45–51 unchanged**. Adding 52 needs the 45–51 API
+  audit extended to 52, a repack (⇒ new sha ⇒ new S7-style smoke) — a sprint
+  task, never a publish-day edit.
+- Never add a version we have not audited: the guideline says `shell-version`
+  "MUST only contain stable releases and up to one development release.
+  Extensions must not claim to support future GNOME Shell versions." (quoted
+  from the 2026-12-11 fetch). **EGO does not check this at upload** — it parses
+  any plausible version string into a `ShellVersion` row
+  (`models.ShellVersionManager.get_for_version_string`), so the reviewer is the
+  only guard (D-S8-2). Our own gate is the real one.
+
+#### D. Submission text (ready to paste / already in the zip)
+
+**Name** — `OpenCode Limits`. Comes from `metadata.json`; not a form field.
+EGO model limit 200 chars; ours is 15. No conflict found (§E row 8 / §E.1).
+
+**Description** — the zip already carries:
+
+```
+Shows OpenCode Go usage limits (5-hour, weekly, monthly) in the panel.
+```
+
+70 chars, nominative mention of the product, no marketing, no claims. This is
+**option A (recommended): publish as-is, zero churn**. EGO has no length limit
+worth worrying about (TextField), but the guideline asks for “a reasonable
+length”.
+
+*Option B* (only if the human wants a richer listing text): the description
+lives in `metadata.json`, so a longer text requires editing that file,
+**repacking** (new sha256 → invalidates the S5 pin and the S7 smoke evidence),
+re-pinning, and ideally re-running the S7 harness — i.e. a new sprint task, not
+publish-day work. If wanted later, the same text can be edited in place on the
+extension page after approval (it persists until the next upload). Draft if
+option B is ever scheduled (541 chars, plain text, `\n` paragraphs allowed):
+
+```
+Shows your OpenCode Go usage limits — 5-hour (rolling), weekly and monthly — in
+the GNOME top panel. Click the panel icon for three progress bars with status
+and reset countdowns, modelled on the OpenCode Console dashboard.
+
+Sign in with your OpenCode account from the preferences window, paste an API
+key, or let the extension detect the key from a local OpenCode installation.
+Polling is configurable (default 5 minutes, minimum 1 minute) and requests go
+only to opencode.ai. No telemetry, no clipboard access, and no key material in
+logs.
+```
+
+**License** — `GPL-3.0-or-later`. The full GPL-3 text ships **inside the zip**
+(`LICENSE`, byte-identical to the repo file, S5), plus 9 SPDX headers. On the
+web form this is covered by the license-compatibility checkbox in §B step 4;
+the CLI sends it implicitly with `--accept-tos`. EGO has no separate license
+selector — the license is visible through the zip and the repo.
+
+**Homepage / bug tracker** — `https://github.com/malyshevio/gnome-shell-opencode-indicator`
+(from `metadata.json` `url`; required by the upload serializer — a missing/empty
+`url` is a hard upload error).
+
+**AI-assistance disclosure** (refined from S6's 15-line note; the current
+guideline text, re-fetched 2026-12-11, still reads: “While it is not prohibited
+to use AI as a learning aid or a development tool … extension developers should
+be able to justify and explain the code they submit, within reason. Submissions
+with large amounts of unnecessary code, inconsistent code style, imaginary API
+usage, comments serving as LLM prompts, or other indications of AI-generated
+output will be rejected.”):
+
+```
+AI assistance: this extension was developed with AI assistance; the author
+reviews, understands and can explain every line. It is small and conventional —
+7 ESM modules for GJS, no build step, no bundler, no generated code. Every
+non-obvious decision has an evidence-backed record in docs/planning/architecture.md
+(A1–A14) and the per-task feedback of docs/sprints/sprint-001…005, where
+deviations were measured and labelled rather than absorbed. 548 offline
+assertions in six gjs suites plus an 11-line manual matrix on GNOME 51.2 Wayland
+cover it. Self-check against the rejection markers: no unused code, one
+consistent style, no TODO/FIXME/prompt comments, no imaginary APIs (every call
+is in the 45–51 audit table of sprint-004 S10).
+```
+
+**Where to put it (important):** the review page (`/review/<pk>`) lets **only
+reviewers** post comments — the comment form is inside `{% if can_review %}`
+(`review/templates/review/review.html`); an author cannot write there. The
+disclosure therefore needs a durable channel **before** reviewers look:
+recommended is a short “AI assistance” subsection in `README.md` (the repo is
+the `url` reviewers open) using the block above verbatim (11 lines). See
+R-S8-3. The GNOME Matrix channel `#extensions:gnome.org` (linked from the
+review page FAQ) is the documented place to answer questions.
+
+**Optional reviewer note** (3 bullets, only if asked or as the first reply):
+
+- `shexli` reports `EGO-M-004` (shell-version “future releases”) on this zip:
+  the installed analyzer 0.2.1 hardcodes `major > 50` as “future”
+  (`shexli/analyzer/rules/metadata.py:86`); 51 is a released stable series
+  (51.2 tarball on download.gnome.org), so the finding is a stale-cutoff false
+  positive — `shell-version` is unchanged.
+- `EGO-X-004` (sync file I/O): the one `GLib.file_get_contents` is the
+  auto-detect read of a small local `auth.json`/`account.json` on the key
+  resolution path — bounded size, no network, never on the UI redraw path.
+- `EGO-L-002` (missing `.destroy()`): static false positive — `_icon` is a
+  child of the panel button and `_status*` labels are menu-item children; the
+  indicator/menu destroy them. Sprint-004 S12's 5× teardown torture shows an
+  empty actor sweep after every `disable()`.
+
+#### E. Pre-upload gate checklist (state at 2026-12-11)
+
+Legend: ✅ true and verified · ⏳ **waits on the human / S9 / the orchestrator**
+· ⚠ true but must be re-checked at upload time.
+
+| # | Gate item | Status | Evidence / owner |
+|---|---|---|---|
+| 1 | Release zip **pinned** (sha recorded, artifact present) | ✅ | `769e6732…504760e`, 56 576 B, 13 entries (S5; re-checked read-only today) |
+| 2 | No **repack** since pinning | ✅ | `dist/` mtime still `2026-12-11 18:34:21 +0500`; S6 and S7 both recorded no repack; this task ran no `pack.sh` |
+| 3 | Zip content = audited manifest (no unnecessary files, LICENSE inside) | ✅ | S5 listing (13 entries) + S7's per-entry manifest cross-check (`13/13`) |
+| 4 | Fresh-profile install smoke on **this** artifact | ✅ | S7 `M5-S7-ALL-PASS`, `INNER-PASS=60`, real dconf byte-unchanged |
+| 5 | EGO review-guidelines checklist fully ticked | ✅ | S6: 31/31 rows ✅, 0 FAIL |
+| 6 | **Copyright holder** confirmed | ✅ | human-confirmed `Ilya Malyshev` (LICENSE + 9 SPDX headers) |
+| 7 | **Name/UUID** final | ✅ | `ROADMAP.md:169–171` (human, 2026-12-11) |
+| 8 | Name/UUID **conflict search** on EGO | ✅ | §E.1 below — 0 conflicts |
+| 9 | `shell-version` stable-only (R-S6-1) | ⚠ | honest today (45–51 released, 52 absent — §C); **re-run the check on the upload day** |
+| 10 | CHANGELOG release entry for the tagged version | ⏳ | `## [Unreleased]` = "(nothing yet)" — **orchestrator's release commit** (write-set note; v0.4.0 precedent) |
+| 11 | `v1.0.0` git tag | ⏳ | orchestrator's release step — not present yet (this task ran no git commands) |
+| 12 | **EGO account** ready (registered + e-mail activated, credentials at hand) | ⏳ | **human** — no credential cache here; the public profile probes for `malyshevio`/`ilyamalyshev` return 404, so the account name is unknown to me |
+| 13 | **S9** human checks in the real session (post re-login; incl. the Extension Manager line, D-S4-1) | ⏳ | **human** — plan says “S9 checklist done” ideally **before** upload; the S7 smoke is the automated half |
+| 14 | README “provisional until publication” note updated | ⏳ | currently `README.md:453–454` still says provisional → one-line flip **after** acceptance/publication (R-S8-2) |
+| 15 | No credential in history/logs/commits | ✅ (rule set) | §A “Credential handling”; nothing was entered anywhere; redaction scan over the S8 evidence (35 files, 5 key/token/password shapes) → 0 real hits (the single match is the literal `--password` option name in gnome-shell's `command-upload.c`); all transcripts redaction-clean |
+| 16 | Published state checkable | ✅ | public API `GET /api/v1/extensions/<uuid>/` → **404 today** (proof of not-published; §I) |
+
+**E.1 Name-conflict search (re-run 2026-12-11, read-only, no login)**
+
+Queries: `https://extensions.gnome.org/extension-query/?search=opencode`
+(pages 1–3), `…?search=opencode+limits` (pages 1–5); both with
+`shell_version=all`. Results: **23 distinct** entries for `opencode`,
+**45 distinct** for `opencode limits`; **0** entries whose name *or* UUID
+contains “opencode” (case-insensitive). EGO's search is token/fuzzy — the hits
+are OpenMeteoWeather, OpenWeather, OpenAI Shortcuts, Open Anywhere, Open Bar,
+OpenRGB, Token Grill, etc. Same-category neighbours (context, not conflicts):
+**Token Grill** (`tokengrill@sh02sahil.github.io`, pk 10690) — still **Active**
+and its live description says “… Copilot, **OpenCode Go**, Kimi Code …”, the
+nominative-use precedent from S6; **AI Limits** (`ai-limits@igor.lysenko`,
+pk 10870). **Verdict: no name or UUID conflict; keep both.** Raw log:
+`/tmp/opencode/m5-s8/name-conflict-search.txt`.
+
+#### F. Publish runbook (execute in order; the human decides, the orchestrator may run it on their word)
+
+**Step 0 — preflight (1 minute, read-only)**
+
+```bash
+cd /home/god/github.com/malyshevio/gnome-shell-opencode-indicator
+ZIP=dist/opencode-limits@malyshevio.github.io.shell-extension.zip
+sha256sum "$ZIP"                      # expect 769e6732…504760e
+for v in 52 53; do curl -o /dev/null -s -w "$v %{http_code}\n" \
+  https://download.gnome.org/sources/gnome-shell/$v/; done   # expect 404 404 (§C)
+```
+
+Gate: §E rows 1–9 green; rows 10–13 are steps 1–2 below.
+
+**Step 1 — release commit + tag (orchestrator, not the coder)**
+
+- Write the `## [1.0.0] - <date>` CHANGELOG section (folding the owed M5
+  entries: S2's prefs subtitle wording, S4's README/user docs) and reset
+  `## [Unreleased]`.
+- Commit, tag `v1.0.0` on `main` (AGENTS.md: tags only at milestone
+  acceptance).
+- **Do not run `./scripts/pack.sh` after this** — it changes the zip sha
+  (R-S5-1) and the pinned artifact is the one S7 tested (R-S8-4: `dist/` is
+  gitignored, so attach the zip to the GitHub release and paste its sha256 in
+  the release notes; otherwise “publish exactly this artifact” is not
+  traceable afterwards).
+
+**Step 2 — upload (one route only)**
+
+CLI (recommended — explicit artifact path, machine-checkable exit code):
+
+```bash
+cd /home/god/github.com/malyshevio/gnome-shell-opencode-indicator
+gnome-extensions upload --accept-tos \
+  dist/opencode-limits@malyshevio.github.io.shell-extension.zip
+echo "upload-exit=$?"     # 0 = accepted; 2 = login/upload error; see §A
+```
+
+Web alternative: §B steps 2–5 (same zip, both checkboxes).
+
+**Step 3 — verify the upload was accepted**
+
+```bash
+# a) the tool exits 0 and prints nothing (that is success, §A)
+# b) the extension now exists publicly (404 BEFORE the upload — verified today)
+curl -s -o /dev/null -w '%{http_code}\n' \
+  "https://extensions.gnome.org/api/v1/extensions/opencode-limits@malyshevio.github.io/"
+# expect 200. Then read it back:
+curl -s "https://extensions.gnome.org/api/v1/extensions/opencode-limits@malyshevio.github.io/" \
+  | python3 -c 'import json,sys;d=json.load(sys.stdin);print(d["id"],d["uuid"]);print(d["name"]);print(d["description"]);print(d["link"])'
+# expect id=<new pk>, uuid=ours, "OpenCode Limits", the §D description,
+# link=https://extensions.gnome.org/extension/<pk>/opencode-limits/
+```
+
+- **Logged in**, open `https://extensions.gnome.org/accounts/profile/<your-username>/`
+  — the pending version is listed there as unreviewed (the profile view renders
+  `unreviewed` versions for their owner, `sweettooth/auth/views.py:38–45`).
+- Open `https://extensions.gnome.org/extension/<pk>/opencode-limits/` — as the
+  author you see the edit view with the versions table; the new version's row
+  is **Unreviewed** and links to `https://extensions.gnome.org/review/<version-pk>`.
+- **Record** in the sprint/release notes: EGO extension pk, EGO **version
+  number** (auto-assigned integer; the first upload is `1` — it is *not* the
+  git tag), the review URL, and the upload timestamp. EGO also shows the name,
+  description, homepage and `shell-version` it parsed — **read them back**: a
+  wrong description or a missing version is visible here and only fixable by a
+  new upload / inline edit.
+- If `curl` prints `404` or the CLI exited 2: nothing was published — the
+  error text (`Failed to upload …: <detail>`) is the server's validation
+  message (e.g. the `url` requirement, a broken zip, a login failure). Fix and
+  re-run step 2; no rollback needed because nothing landed.
+
+**Step 4 — review**
+
+- EGO e-mails the result; the review thread is at `/review/<version-pk>`
+  (authors can read it; the comment box is reviewer-only). Status machine:
+  `Unreviewed → Active` (approved), `→ Rejected`, or `→ Waiting for author`
+  with a reviewer comment.
+- “Waiting for author” is answered by **uploading a revised zip with the same
+  UUID** (the FAQ on the page: “You can upload the next version by the same
+  form you've posted this version.”) and, for discussion, the Matrix channel
+  `#extensions:gnome.org`.
+
+**Step 5 — on approval (post-publish, small and safe)**
+
+1. Check the live listing: name, description, homepage link, license (via the
+   zip), and the `shell-version` matrix — it must read 45–51.
+2. One-click install from EGO once (Extension Manager or the website), confirm
+   the indicator + popup on the dev machine, then uninstall the EGO copy or
+   keep it (D-S4-1: Extension Manager 0.6.5 has no *local-zip* install; the EGO
+   listing is the GUI path that does work).
+3. Doc flips (orchestrator/human — outside S8's write set): `README.md:453–454`
+   “provisional until publication” → published, with the listing link
+   (R-S8-2); CHANGELOG entry if step 1 did not already cover it; EGO's own
+   integer version noted as *not* the project version (already stated in
+   `CHANGELOG.md`’s versioning policy).
+4. Optional: refine the on-site description/screenshots (icon + a popup
+   screenshot are optional and can be added later from the extension page; the
+   description is reset from `metadata.json` on the next upload).
+
+**Step 6 — future releases (for the record)**
+
+Same UUID always; `./scripts/pack.sh` → new `sha256sum` → upload → EGO
+auto-increments its integer. Widening `shell-version` is a normal upload after
+the compatibility audit, never an edit of an existing version. Optional
+`metadata.json` `version-name` (≤ 16 chars, `[A-Za-z0-9 .]` per
+`version_name_validator`) gives the listing a human label instead of the
+integer; `version` itself stays out of `metadata.json` (guideline: deprecated,
+set by EGO). Token Grill is a live illustration of both mechanisms: its
+versions table lists `1`, `2`, `0.3.0`, `0.5.0`, `0.5.1` with per-row statuses
+`Active` / `Rejected` (read today).
+
+#### G. Rejection / rollback semantics (what EGO actually supports)
+
+Read from the current `extensions-web` source (`master`) + the site's own FAQ
+text; where a claim is code-derived rather than live-tested it says so.
+
+| Situation | What is possible | Notes |
+|---|---|---|
+| Reviewer **rejects** the version | Version status `Rejected`; it stays in the extension's versions table (author-visible, linked to `/review/<pk>`) and is **not installable** (only `Active` versions are served) | No author-side delete/withdraw. Path: fix → re-upload the **same UUID** (becomes version N+1, `Unreviewed`). Precedent visible today: Token Grill's page lists a `Rejected` row next to its `Active` ones |
+| Uploaded the **wrong artifact/description**, still unreviewed | No withdraw, no edit of a version's bytes | Upload the corrected zip with the same UUID (both stay in the queue); say so on the Matrix channel if it matters. Nothing is downloadable until approval |
+| **Unpublish** an approved version | Author toggles **Active ↔ Inactive** on the extension page (“click on inactivate link in your extension page” — site FAQ); API: `set-status/active|inactive` restricted to versions already `ACTIVE`/`INACTIVE` (`ajax_set_status_view`) | With no active version the listing is hidden/uninstallable; flip back to republish. Already-installed copies keep working |
+| **Whole-listing removal** | No self-service delete | The ToS checkbox grants staff the right to “remove, modify or reassign maintainership”; ask staff / `#extensions:gnome.org` |
+| **Wrong UUID** used | Cannot be renamed | It becomes a separate listing; a corrected upload under the right UUID is a new entry, and the orphan needs staff removal. Hence the “UUID is final” gate |
+| Reviewer asks for a change | `Waiting for author` + comment; answer with a new upload (same UUID) | The author cannot post in the review thread (reviewer-only form) |
+
+**Rollback in one line:** EGO has no version deletion and no listing delete;
+the rollback lever is **Active → Inactive** for a published version and
+**re-upload under the same UUID** after a rejection. Since nothing is published
+yet, today's “rollback” is simply `NOT PUBLISHED`.
+
+#### H. Deviations, findings and questions for the planner (not fixed silently)
+
+- **D-S8-1 (plan text vs. the actual 51.2 CLI — two wrong assumptions):**
+  S8 note 1 says the first CLI run “authenticates interactively in the browser”
+  and “the tool prints the review-state URL”. Neither is true on
+  `gnome-extensions` 51.2: credentials are **username/password on stdin**
+  (`ensure_credentials`, password echo disabled; optional `--user`,
+  `--password-file`), and **nothing at all is printed on success** (exit 0,
+  HTTP 201). The runbook (§A/§F) is written against the verified behaviour.
+- **D-S8-2 (plan's “EGO's compat tool checks shell-version claims”):** EGO's
+  upload path does **not** validate that a claimed major version exists — it
+  parses any plausible string into a `ShellVersion` row
+  (`ShellVersionManager.get_for_version_string`). R-S6-1 is therefore entirely
+  our own gate (§C), not a server-side safeguard.
+- **F-S8-1 (`shexli` on the release zip — 1 error, 2 warnings, all
+  non-blocking):** installed `shexli` 0.2.1 (the analyzer the upload page
+  recommends, and which EGO runs server-side — `version.shexli_result` is shown
+  on the review page) reports on this exact zip:
+  - **EGO-M-004 error** — “`shell-version` … implausible future releases”.
+    **False positive from a stale cutoff**: `shexli/analyzer/rules/metadata.py:86`
+    flags `major > 50`; 51 is released (51.2 tarball; 52/ → 404 — §C). Do not
+    change `metadata.json` for this. Worth mentioning to reviewers (§D note).
+  - **EGO-X-004 warning** — sync `GLib.file_get_contents` at `extension.js:94`
+    (the key-resolver file read). A real, deliberate design choice (small local
+    JSON on the resolve path); a reviewer may ask — the rationale is in the
+    reviewer note.
+  - **EGO-L-002 warning** — “objects assigned in `enable()` missing
+    `.destroy()`”. Static false positive: `_icon` is a child of the panel
+    button, the `_status*` labels are menu-item children; `_indicator.destroy()`
+    / menu teardown removes them (sprint-004 S12: empty actor sweep, 5/5).
+  - Full report: `/tmp/opencode/m5-s8/shexli-report.txt`. No repo change was
+    made and no `metadata.json`/`pack.sh` edit is proposed.
+- **R-S8-1 (human):** EGO account state is unknown from here — no cached
+  credential/token exists, the public profile probes for the likely usernames
+  return 404. Gate row 12.
+- **R-S8-2 (doc fix owed after publication, outside S8's write set):**
+  `README.md:453–454` still says the UUID/name “are provisional until
+  publication”, which now contradicts `ROADMAP.md:169–171`. One-line flip at the
+  post-publish step (§F step 5.3). Nothing else in the README contradicts the
+  decision.
+- **R-S8-3 (recommendation):** because the review page's comment box is
+  reviewer-only, add the §D AI-assistance paragraph (verbatim, 11 lines) as a
+  short “AI assistance” subsection under README → Development. It is the only
+  durable channel a reviewer actually reads; no code or metadata impact, no
+  repack.
+- **R-S8-4 (release traceability):** `dist/` is gitignored, so the `v1.0.0` tag
+  does **not** contain the uploaded bytes. Attach the zip to the GitHub release
+  and put `769e6732…504760e` in the release notes (§F step 1).
+- **R-S8-5 (description provenance):** the listing text is re-applied from
+  `metadata.json` on **every** upload; an on-site edit is therefore temporary.
+  Deciding a richer description means editing `metadata.json` + repacking —
+  i.e. a new sprint task, not publish-day work (§D option B).
+- **Scope honesty:** EGO's server behaviour above comes from reading the
+  current `extensions-web` `master` source (plus the live pages/endpoints where
+  stated). `master` = what the site deploys as far as the repo shows; treat the
+  internal claims (`update_from_metadata` reset, `Inactive` toggle, profile
+  `unreviewed` list) as **code-read, not live-tested** — the two live checks we
+  could do without an account (404 → not published; `/upload/` → login
+  redirect) are marked as such.
+- **Nothing blocked, nothing published, nothing repacked.**
+
+#### I. Verification transcript (repo root, 2026-12-11, read-only)
+
+```
+$ sha256sum dist/opencode-limits@malyshevio.github.io.shell-extension.zip
+769e6732f76155719e9dac8f1d2af87d9049feb1d573bbc639975e542504760e
+$ stat -c '%s bytes, %y' dist/*.zip        → 56576 bytes, 2026-12-11 18:34:21.989297107 +0500
+$ unzip -Z1 dist/*.zip | wc -l             → 13
+$ python3 -c 'import json; m=json.load(open("extension/metadata.json")); …'
+   → keys = uuid,name,description,shell-version,url,settings-schema
+     (no session-modes, no version); name 15 chars; description 70 chars;
+     url = github repo; shell-version = ["45"…"51"]
+
+$ gnome-extensions --version → 51.2 ; gnome-shell --version → GNOME Shell 51.2
+$ gnome-extensions help upload             → upload subcommand present; --accept-tos,
+   -u/--user, -p/--password, -P/--password-file
+$ curl -o /dev/null -w '%{http_code} %{redirect_url}' https://extensions.gnome.org/upload/
+302 https://extensions.gnome.org/accounts/login/?next=/upload/
+$ curl -o /dev/null -w '%{http_code}' \
+    https://extensions.gnome.org/api/v1/extensions/opencode-limits@malyshevio.github.io/
+404                                        # not published
+$ ls ~/.cache/gnome-extensions/auth-token  → absent (no cached upload credential)
+$ gnome-extensions upload dist/…zip        # probe WITHOUT --accept-tos
+gnome-extensions: You must accept the terms of service to upload extensions   exit=1
+                                           # argument validation only: no network,
+                                           # no token, no upload (source-order verified)
+
+$ for v in 45..53 → download.gnome.org HTTP codes: 45–51 = 200, 52 = 404, 53 = 404
+$ latest 51 tarball → 51.2.tar.xz
+$ extension-query searches → opencode: 3 pages / 23 distinct, 0 name-or-uuid hits;
+                              opencode limits: 5 pages / 45 distinct, 0 hits
+$ sed -n '16,18p' CHANGELOG.md → "## [Unreleased]" … "(nothing yet)"
+$ grep -n 'provisional until publication' README.md → 454 (stale after the ROADMAP decision)
+
+$ /tmp/opencode/m5-s8/venv/bin/shexli …shell-extension.zip
+shexli: issues_found (3 findings, 1 errors, 2 warnings)   # EGO-M-004, EGO-X-004, EGO-L-002
+```
+
+No git commands (per the brief). No `pack.sh` run (R-S5-1 — the pin must hold).
+No writes outside this sprint file (`extension/`, `scripts/`, `tests/`,
+`README.md`, `dist/` untouched; the shexli analyzer was installed into a
+throwaway venv under `/tmp/opencode/m5-s8/`). **Zero `opencode.ai` traffic** —
+the only network calls were read-only EGO pages/API, GNOME's download server and
+the extensions-web source on gitlab.gnome.org. **Zero secret material**: no API
+key, OAuth token or EGO credential was read, printed or written anywhere; the
+token-cache path was only checked for existence, never opened.
+
+Evidence: `/tmp/opencode/m5-s8/{preflight.txt,name-conflict-search.txt,
+shexli-report.txt,tg-api.json,guidelines.html,review.html,upload.html,
+command-upload.c,serializers.py,models.py,views.py,urls.py,venv/}`.
