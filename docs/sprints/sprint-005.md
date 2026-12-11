@@ -229,15 +229,20 @@ S9 runs in the real session **after the end-of-sprint re-login** (human).
 
 **Acceptance criteria:**
 
-- [ ] `LICENSE` exists at the repo root, first line `GNU GENERAL PUBLIC
+- [x] `LICENSE` exists at the repo root, first line `GNU GENERAL PUBLIC
       LICENSE`, `Version 3` within the first 5 lines, ≥ 600 lines (the full
-      text).
-- [ ] All 9 files listed above contain exactly one
+      text). — verified: 674 lines, sha256 `3972dc97…` (= canonical
+      gnu.org text); see "Coder feedback" S1.
+- [x] All 9 files listed above contain exactly one
       `SPDX-License-Identifier: GPL-3.0-or-later` line, and each of the 7 JS
-      files still parses (`node --check`).
-- [ ] `gjs -m tests/usage-test.js` and `gjs -m tests/keys-test.js` still
-      `ALL PASS` (headers must not disturb anything).
-- [ ] `./scripts/pack.sh` still passes its audit.
+      files still parses (`node --check`). — verified: 9/9 headers,
+      `node --check` 7/7 OK.
+- [x] `gjs -m tests/usage-test.js` and `gjs -m tests/keys-test.js` still
+      `ALL PASS` (headers must not disturb anything). — verified: all 6 suites
+      `ALL PASS` (usage, keys, oauth, oauth-manager, signin, prefs-account).
+- [x] `./scripts/pack.sh` still passes its audit. — verified:
+      `OK: zip audit passed (5 required entries present, nothing unexpected)`,
+      exit 0.
 
 **Verification (runnable):**
 
@@ -902,3 +907,114 @@ Log watching (real session, read-only):
 (To be filled per task: status, verification output, evidence pointers,
 deviations. Blockers go here and are folded by the `sprint-planner` on the
 next cycle — never by silent scope drift.)
+
+### S1 — `LICENSE` + per-file SPDX headers — ✅ done (verified 2026-12-11)
+
+**Files written (10):** `LICENSE` (new, repo root — write-set exception recorded
+in Context; nothing else outside `extension/**` was touched) and 9 headers.
+Repo-wide check `grep -rn 'SPDX-License-Identifier' . --exclude-dir=.git
+--exclude-dir=dist` → exactly these 9 files (+ this sprint file). Per plan note
+2: `extension/metadata.json` deliberately skipped (JSON has no comment syntax;
+`LICENSE` covers it), `scripts/` and `tests/` get no headers.
+
+| File | Header form (verbatim lines added at top) |
+|---|---|
+| `extension/extension.js`, `extension/prefs.js`, `extension/lib/client.js`, `keys.js`, `oauth.js`, `signin.js`, `usage.js` | `// Copyright (C) 2026 Ilya Malyshev` + `// SPDX-License-Identifier: GPL-3.0-or-later` |
+| `extension/stylesheet.css` | same two lines in one `/* … */` block |
+| `extension/schemas/org.gnome.shell.extensions.opencode-limits.gschema.xml` | same two lines in one `<!-- … -->` block, **line 2**, i.e. immediately after the `<?xml …?>` declaration — deviation **D1** |
+
+Every header is followed by a single blank line before the pre-existing content;
+no other byte in any touched file changed (no CR bytes, all files still end with
+`\n`; existing descriptive comments kept below the header, as note 4 requires).
+
+**`LICENSE` provenance:** fetched 2026-12-11 from
+<https://www.gnu.org/licenses/gpl-3.0.txt> — 674 lines, 35 149 bytes, sha256
+`3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986`; byte-identical
+(`cmp` clean) to the local distro copy
+`/usr/share/licenses/xapp-symbolic-icons/GPL-3.0.txt`. There is no
+`/usr/share/common-licenses/GPL-3` on this machine (that path does not exist);
+the other local candidates are **not** byte-identical and were rejected:
+`/usr/share/licenses/gjs/GPL-3.0-or-later.txt` (625 lines, reformatted) and
+`/usr/share/licenses/pcsc-lite/GPL-3.0.txt` (674 lines but `http://` links).
+Text is verbatim — no paraphrase, no trim (plan note 1). "or later" is expressed
+by the SPDX headers (and README, S4) per the plan's convention: the file itself
+is the v3 text, whose "How to Apply…" sample at `LICENSE:639–640` carries the
+"either version 3 of the License, or (at your option) any later version" grant.
+
+**Verification transcript (all commands run in the repo root, 2026-12-11):**
+
+```
+$ head -5 LICENSE && wc -l LICENSE
+                    GNU GENERAL PUBLIC LICENSE
+                       Version 3, 29 June 2007
+
+ Copyright (C) 2007 Free Software Foundation, Inc. <https://fsf.org/>
+ Everyone is permitted to copy and distribute verbatim copies
+674 LICENSE
+
+$ sha256sum LICENSE
+3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986  LICENSE
+
+$ grep -c 'SPDX-License-Identifier' <the 9 files>          # 1 in every file
+extension/extension.js:1   extension/prefs.js:1   extension/lib/client.js:1
+extension/lib/keys.js:1    extension/lib/oauth.js:1          extension/lib/signin.js:1
+extension/lib/usage.js:1   extension/stylesheet.css:1
+extension/schemas/org.gnome.shell.extensions.opencode-limits.gschema.xml:1
+
+$ for f in extension/extension.js extension/prefs.js extension/lib/*.js; do node --check "$f" && echo "OK $f"; done
+OK extension/extension.js / OK extension/prefs.js / OK extension/lib/{client,keys,oauth,signin,usage}.js   # 7/7
+
+$ glib-compile-schemas --strict extension/schemas && echo SCHEMA-OK
+SCHEMA-OK                     # XML comment placement accepted
+
+$ xmllint --noout extension/schemas/*.gschema.xml && echo XML-WELLFORMED
+XML-WELLFORMED
+
+$ gjs -m tests/{usage,keys,oauth,oauth-manager,signin,prefs-account}-test.js   # each → ALL PASS (6/6)
+ALL PASS  ALL PASS  ALL PASS  ALL PASS  ALL PASS  ALL PASS
+
+$ ./scripts/pack.sh | tail -3
+OK: zip audit passed (5 required entries present, nothing unexpected)
+Zip: …/dist/opencode-limits@malyshevio.github.io.shell-extension.zip
+pack-exit=0
+
+$ unzip -Z1 dist/opencode-limits@…zip
+metadata.json  schemas/  schemas/…gschema.xml  lib/  lib/{signin,client,keys,usage,oauth}.js
+stylesheet.css  prefs.js  extension.js          # headers travel with the shipped JS/CSS/XML;
+                                                # LICENSE is NOT in the zip yet — S5 owns that probe
+```
+
+Extra (cheap, no reload): a throwaway `gjs -m` script loaded the compiled schema
+through `Gio.SettingsSchemaSource` → `SCHEMA-LOAD-OK keys=7
+id=org.gnome.shell.extensions.opencode-limits`.
+
+**Deviations / issues for the planner**
+
+- **D1 (necessary, plan text is physically impossible as written):** note 2 says
+  the XML header goes at "top of file", but in XML a comment may not precede the
+  `<?xml …?>` declaration (the declaration must be the first thing in the
+  document; a leading comment is a parse error and `glib-compile-schemas` would
+  reject the schema). The two header lines therefore sit in one `<!-- … -->`
+  block on **line 2**, directly after the declaration. Verified acceptable:
+  `glib-compile-schemas --strict` + `xmllint` + a `Gio.SettingsSchemaSource`
+  lookup all pass.
+- **D2 (plan defect, reporting not fixing):** the S1 "Verification (runnable)"
+  block's `grep -L … && echo 'FAIL: files without header' || echo HEADERS-OK`
+  has **inverted semantics on GNU grep 3.12** (this machine): `grep -L` now
+  exits 0 when at least one file *matched* (like `-l`), so the snippet prints
+  `FAIL` precisely when all 9 headers are present (observed) and `HEADERS-OK`
+  when they are missing. Correct check used instead: `grep -l … | wc -l` → `9`,
+  plus a per-file `grep -q … || echo MISSING` loop (no output). ⌨ Suggested
+  rewrite for future plans: `test "$(grep -l 'SPDX-License-Identifier:
+  GPL-3.0-or-later' <files> | wc -l)" -eq 9`.
+- Copyright holder is the instructed default `Ilya Malyshev` (Risks 4) — **the
+  human must confirm or correct it before publishing**; changing it later means
+  re-touching all 10 files.
+- `pack.sh` was **not** modified: it does not yet require `LICENSE` in the zip
+  and the current zip has no `LICENSE` entry (expected — S5 probes routes
+  A/B/C and adds it to `REQUIRED`).
+- Per the orchestrator brief for this task: **no git commands were run**; all
+  changes are uncommitted working-tree edits awaiting the orchestrator's commit.
+- No runtime reload was needed (comment-only edits, plan "Dev loop: none"); the
+  gjs suites and `pack.sh` cover it. Zero `opencode.ai` traffic, zero secrets
+  touched.

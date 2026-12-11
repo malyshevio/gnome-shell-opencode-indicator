@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Ilya Malyshev
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // API key resolver for OpenCode Go: manual settings key, then the extension's
 // own OAuth session, then (when auto-detect is on) auth.json, the local
 // background service, and the legacy account.json. Every environment access is

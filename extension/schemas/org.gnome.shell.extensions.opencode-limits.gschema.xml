@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- Copyright (C) 2026 Ilya Malyshev
+     SPDX-License-Identifier: GPL-3.0-or-later -->
 <schemalist>
   <schema id="org.gnome.shell.extensions.opencode-limits" path="/org/gnome/shell/extensions/opencode-limits/">
     <key name="api-key" type="s">

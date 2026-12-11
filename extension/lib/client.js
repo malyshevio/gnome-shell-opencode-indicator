@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Ilya Malyshev
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // HTTP client for the OpenCode Go /usage endpoint. One Soup 3 session for the
 // whole extension lifetime, an explicit descriptive User-Agent (Cloudflare in
 // front of opencode.ai rejects script-library user agents with a plain-text

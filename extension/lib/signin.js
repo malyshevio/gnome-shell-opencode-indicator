@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Ilya Malyshev
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // Device-flow sign-in for the OpenCode Console (sprint-003 S4).
 //
 // The Console sign-in is an RFC 8628 device flow on custom endpoints with a

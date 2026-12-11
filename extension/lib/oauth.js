@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Ilya Malyshev
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // Pure protocol core for the OpenCode Console device flow (the mechanism the
 // official CLI uses; S1-verified 2026-12-10, sprint-003 Context): request
 // builders, response parsers, the RFC 8628 poll state machine, the token

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Ilya Malyshev
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // Pure usage model for the OpenCode Go /usage endpoint: parsing, formatting,
 // response classification, and the display helpers the popup/panel renderers
 // share. No introspection imports and no output of any kind, so the module
