@@ -648,14 +648,26 @@ justification note text in "Coder feedback". No code changes.
 
 **Acceptance criteria:**
 
-- [ ] Every checklist row below is `- [x]` with a non-empty evidence pointer
-      (a row may not be ticked with "looks fine").
-- [ ] The AI-justification note is drafted in "Coder feedback" (≤ 15 lines,
-      references the sprint/architecture records by name).
-- [ ] The guidelines were re-fetched at execution time and any delta vs this
-      plan's snapshot is recorded in the feedback.
-- [ ] No code/doc changes land from this task (`git status` clean apart from
-      this sprint file).
+- [x] Every checklist row below is `- [x]` with a non-empty evidence pointer
+      (a row may not be ticked with "looks fine"). — verified: 31/31 rows ✅
+      (28 plan rows + X1–X3 added for current-guideline drift), every evidence
+      cell a file:line / command / sprint-section pointer; 0 rows blank, 0 FAIL.
+      The plan's rows are table cells, not `- [x]` items — the tick lives in the
+      new Status column (D-S6-1).
+- [x] The AI-justification note is drafted in "Coder feedback" (≤ 15 lines,
+      references the sprint/architecture records by name). — verified: 15 lines,
+      names `docs/research/*`, `architecture.md` A1–A14, sprints 001–005, the
+      test suites and sprint-004 S11's manual matrix.
+- [x] The guidelines were re-fetched at execution time and any delta vs this
+      plan's snapshot is recorded in the feedback. — verified: fetched
+      2026-12-11 from the canonical URL; no rule drift; three rows added for
+      requirements/recommendations the plan did not mirror (X1–X3), recorded in
+      the feedback's "Guidelines re-fetch" table.
+- [x] No code/doc changes land from this task (`git status` clean apart from
+      this sprint file). — verified without git (brief forbids git commands):
+      mtime inventory + byte-level inspection; only this sprint file was edited
+      in S6 (`extension/`, `scripts/`, `tests/`, `README.md`, `LICENSE` untouched;
+      no `dist/` repack — the S5 sha `769e6732…` still matches).
 
 **Verification (runnable):** the checklist rows themselves + the greps cited
 in the evidence column (each must be re-runnable); `git status --porcelain`.
@@ -826,64 +838,84 @@ interactive task.
 
 ---
 
-## EGO review-guidelines checklist (S6 fills; ticks mean "verified with evidence")
+## EGO review-guidelines checklist (S6 filled 2026-12-11; ✅ = verified with evidence)
 
 Guidelines: <https://gjs.guide/extensions/review-guidelines/review-guidelines.html>
-(plan snapshot: 2026-12-11). Evidence column: a pointer only (file:line,
-sprint section, or command) — no prose.
+— **re-fetched at execution time (2026-12-11)**; the plan's snapshot is from the
+same date, and no rule drifted (same MUST/SHOULD set, same wording on licensing,
+AI, lifecycle, metadata, schema, telemetry). Status column: **✅** = verified with
+the evidence pointer in the next column (never "looks fine"); one row is a
+guideline *recommendation*, marked accordingly. Evidence is a pointer only
+(file:line, sprint section, or command + result summary).
+
+Row drift recorded, not silently absorbed (deviation **D-S6-1**): the plan's
+acceptance text says every row is a `- [x]` item, but the plan supplies tables
+without checkboxes — each row therefore carries its tick in the Status column.
+The current page also has three requirements/recommendations the plan's 28 rows
+did not mirror ("Avoid interfering with the Extension System", "Political
+Statements", "Use a linter"/"UI Design"); they are added as **X1–X3**. Counts:
+**31 rows, 31 ✅, 0 FAIL** (30 MUST/SHOULD rules + 1 recommendation row).
 
 ### Lifecycle
 
-| # | Rule | Evidence (S6 fills) |
-|---|---|---|
-| L1 | Nothing created / no signals / no sources before `enable()` (constructor + module top level hold only static data) | |
-| L2 | `disable()` destroys every object and actor | |
-| L3 | `disable()` disconnects every signal (7/7 inventory) | |
-| L4 | `disable()` removes every main-loop source (incl. self-removing ones) | |
-| L5 | `disable()` is synchronous; no `run_dispose()` calls | |
+| # | Rule | Status | Evidence (filled by S6, 2026-12-11) |
+|---|---|---|---|
+| L1 | Nothing created / no signals / no sources before `enable()` (constructor + module top level hold only static data) | ✅ | `extension.js:141` — the class defines **no `constructor`** (`grep -n 'constructor' extension/extension.js` → no match; the base class's constructor is not overridden); module top level `:1–139` = imports + `const` tables + pure function declarations only (`grep -nE '^[^ /}]' extension/extension.js` → just the `];` closing `WINDOWS`); no `new`, no `Gio.Settings`, no `connect` above `enable()` (`:142`). The only module-load-time side effect is the idempotent `Gio._promisify(Soup.Session.prototype, …)` at `lib/client.js:19` — a library binding patch, no object/signal/source (reviewer-judgment item, not shell state; R-S6-2). `prefs.js` builds everything inside `fillPreferencesWindow()`. |
+| L2 | `disable()` destroys every object and actor | ✅ | `extension.js:337–426`: `_indicator.destroy()` `:418`, `_tooltip.destroy()` `:411` (uiGroup sibling — explicitly not an indicator child), `_client.destroy()` `:387` (aborts session + cancellable), `_settings = null` `:357`, `_rows = []` `:396`. Run evidence: sprint-004 **S12 §3** (5× torture) — post-disable `tooltip/indicator/icon/settings/client/cancellable/tokenManager/tokenStore` all **null**, `rows 0`, recursive actor sweep over `uiGroup` + panel `[]` (5/5) — plus **S11 line 10** Looking-Glass teardown (indicator absent, tooltip gone from `uiGroup`). |
+| L3 | `disable()` disconnects every signal (7/7 inventory) | ✅ | 7 connects: hover `:297`, settings `:304/306/308/313/317`, menu-open `:322`; 7 disconnects: settings `:347–356`, menu `:369`, hover `:372` (`grep -c '\.connect('` / `'\.disconnect('` on `extension.js` → 7 / 7). Sprint-004 **S12 §2** `connects=7 disconnects=7`; **S12 §3** post-disable "all ids **null**" (5/5). Per-request cancellable links in `lib/client.js:141–147` are disconnected in the request `finally` `:165–166`. |
+| L4 | `disable()` removes every main-loop source (incl. self-removing ones) | ✅ | Exactly two long-lived sources: poll one-shot `extension.js:456` (removed by `_clearTimer()` `:475–482`, called **first** in `disable()` at `:342`) and tooltip one-shot `:522` (removed by `_clearTooltipTimeout()` `:530–535`, called at `:344`). Sprint-004 **S12 §2/§3**: source inventory "1 poll one-shot + 1 tooltip one-shot"; saved ids **GONE** via `GLib.MainContext.default().find_source_by_id()` after every disable (5/5). The per-request timeout `lib/client.js:151` is removed in the request `finally` `:162–166` on every completion path, including the abort issued by `destroy()`. |
+| L5 | `disable()` is synchronous; no `run_dispose()` calls | ✅ | `extension.js:337` is not `async` (`grep -nE 'async[[:space:]]+disable' extension/extension.js` → only the explanatory comment at `:338`); `grep -rn run_dispose extension/` → no hits; sprint-004 **S12 §2** static check `SYNC-DISABLE-OK`. |
 
 ### Code
 
-| # | Rule | Evidence (S6 fills) |
-|---|---|---|
-| C1 | No `Gdk`/`Gtk`/`Adw` in the shell process (import grep `extension.js` + `lib/`) | |
-| C2 | No `Clutter`/`Meta`/`St`/`Shell` in the prefs process (import grep `prefs.js` + `lib/`) | |
-| C3 | No deprecated modules (`ByteArray`, `Lang`, `Mainloop`) | |
-| C4 | No excessive logging — inventory is exactly 2 lines (`extension.js:331/422`) | |
-| C5 | No binaries/executables in the zip; all code is GJS | |
-| C6 | Not obfuscated/minified; no build step; consistent style | |
-| C7 | No telemetry; no clipboard access; no privileged subprocesses | |
-| C8 | No LLM-prompt comments (`TODO`/`FIXME`/prompt markers grep) | |
-| C9 | Extension is functional (M1–M4 acceptance evidence) | |
+| # | Rule | Status | Evidence (filled by S6, 2026-12-11) |
+|---|---|---|---|
+| C1 | No `Gdk`/`Gtk`/`Adw` in the shell process (import grep `extension.js` + `lib/`) | ✅ | `grep -rn 'gi://Gdk\|gi://Gtk\|gi://Adw\|Gdk\.\|Gtk\.\|Adw\.' extension/extension.js extension/lib/` → **no output** (exit 1). Shell imports: `Clutter/Gio/GLib/St` + `resource:///org/gnome/shell/ui/{main,panelMenu,popupMenu}.js` (`extension.js:4–13`); `Adw`/`Gtk` appear only in `prefs.js:17–18`. |
+| C2 | No `Clutter`/`Meta`/`St`/`Shell` in the prefs process (import grep `prefs.js` + `lib/`) | ✅ | Same-style grep over `prefs.js` + `lib/` for `gi://Clutter\|gi://Meta\|gi://St\|gi://Shell\|resource:///org/gnome/shell/ui\|Clutter\.\|Meta\.\|St\.\|Shell\.` → **no output**. `prefs.js:17–30` imports Adw, Gtk, Gio, the prefs base class and `lib/client`/`oauth`/`signin` — each of those imports only Gio/GLib/Soup. |
+| C3 | No deprecated modules (`ByteArray`, `Lang`, `Mainloop`) | ✅ | `grep -rn 'ByteArray\|Mainloop\|Lang\b\|imports\.' extension/ --include=*.js` → one comment (`lib/oauth.js:446`), no `imports.*` namespace; `TextDecoder`/`TextEncoder` used instead (`extension.js:95`, `lib/client.js:133,161`). |
+| C4 | No excessive logging — inventory is exactly 2 lines (`extension.js:331/422` in the plan; current `:334/:425`) | ✅ | `grep -rn 'log\.log\|log\.error\|console\.\|print(' extension/ --include=*.js` → exactly `extension.js:334` and `:425` — the plan's 331/422 **+ 3** lines from the S1 SPDX header, refs updated. One line per lifecycle transition (11 transitions → 11 lines in sprint-004 S12). `lib/` is silent (asserted by `purity-no-logging` in `tests/oauth-test.js`, `oauth-manager-test.js`, `signin-test.js`). |
+| C5 | No binaries/executables in the zip; all code is GJS | ✅ | S5 **final zip listing** (13 entries): `file -b` on a fresh extract re-run 2026-12-11 → 7× JavaScript, 1× JSON, 1× XML, 2× ASCII text + 2 packer dir entries; `find extension -type f -perm -u+x` → none; no `#!` lines; no process spawn (`grep -rnE 'spawn\|Subprocess'` → none; `keys.js:274 .exec(` is `RegExp.prototype.exec`). The only launch is `Gio.AppInfo.launch_default_for_uri` in the **prefs** process for the sign-in approval page (`lib/signin.js:380`) — a browser URI open, not a helper binary. |
+| C6 | Not obfuscated/minified; no build step; consistent style | ✅ | Every shipped file is the readable source (S5: extract `diff -r` vs `extension/` → only `LICENSE` extra, i.e. shipped bytes = checkout bytes); no bundler/transpiler/`package.json` — the only build command is packing (`scripts/pack.sh`); `node --check` 7/7 OK; 0 tab characters in all 7 JS files (4-space GJS style); comments are decision pointers (e.g. `extension.js:53–57`, `:65–68`). |
+| C7 | No telemetry; no clipboard access; no privileged subprocesses | ✅ | Endpoint inventory = `https://opencode.ai` only (`lib/client.js:21,23`; `lib/oauth.js:26–36`) plus the loopback local service `127.0.0.1\|localhost\|[::1]` (`lib/keys.js:272–273` → `${base}/api/credential` `:200`), per `docs/research/opencode-api.md`; `grep -rniE 'clipboard\|telemetry\|analytics\|sentry\|mixpanel' extension/` → none; no spawn (`C5`); timeouts on every request (`lib/client.js:23` session 30 s + per-request `:151`). |
+| C8 | No LLM-prompt comments (`TODO`/`FIXME`/prompt markers grep) | ✅ | `grep -rn 'TODO\|FIXME\|XXX\|HACK\|LLM\|prompt\|ChatGPT\|Copilot\|generated by' extension/ scripts/ tests/` → only `scripts/devkit.sh:85` `mktemp …XXXXXX` (not a comment, not shipped); **zero** in `extension/`. Comments are rationale with sprint/decision pointers. |
+| C9 | Extension is functional (M1–M4 acceptance evidence) | ✅ | ROADMAP M4 acceptance **PASS** — sprint-004 **S12 §1** table (U1/U2/O1–O9/A1/A2). 6/6 offline suites `ALL PASS` re-run 2026-12-11 (548 assertions). The built artifact is S5's audited zip; the fresh-profile install smoke is **S7** (runs after this task). |
 
 ### Metadata & schema
 
-| # | Rule | Evidence (S6 fills) |
-|---|---|---|
-| M1 | `metadata.json` well-formed, only allowed keys (uuid, name, description, shell-version, url, settings-schema) | |
-| M2 | UUID namespace is the allowed `username.github.io` form, not `gnome.org` | |
-| M3 | `shell-version` claims only stable releases (45–51; re-check at upload) — no future versions | |
-| M4 | `session-modes` dropped (user-only) | |
-| M5 | Schema id base `org.gnome.shell.extensions`, path base `/org/gnome/shell/extensions` | |
-| M6 | Schema XML in the zip, filename `<schema-id>.gschema.xml` | |
+| # | Rule | Status | Evidence (filled by S6, 2026-12-11) |
+|---|---|---|---|
+| M1 | `metadata.json` well-formed, only allowed keys (uuid, name, description, shell-version, url, settings-schema); name does not conflict | ✅ | `extension/metadata.json` — exactly 6 keys (`uuid`, `name`, `description`, `shell-version`, `url`, `settings-schema`), all in the current guideline table; `python3 -m json.tool extension/metadata.json` → `JSON-OK`; no `version`, `session-modes`, `donations` or `gettext-domain`. Name conflict: see the feedback's **name-conflict check** — 23 EGO search hits, none named "OpenCode Limits", no `opencode` UUID; nearest is Token Grill (distinct name/UUID, not a fork). |
+| M2 | UUID namespace is the allowed `username.github.io` form, not `gnome.org` | ✅ | `metadata.json:2` `opencode-limits@malyshevio.github.io` — the guideline-sanctioned `username.github.io` namespace; `gnome.org` absent; charset `[a-z0-9.-]` only. |
+| M3 | `shell-version` claims only stable releases (45–51; re-check at upload) — no future versions | ✅ | `metadata.json:5` `["45","46","47","48","49","50","51"]`; as of 2026-12-11 all seven are stable series (dev machine: GNOME Shell 51.2, sprint-004 S12 note 7) — no future version, no development release. **Upload-day re-check is S8's gate** (R-S6-1). |
+| M4 | `session-modes` dropped (user-only) | ✅ | `grep -c 'session-modes' extension/metadata.json` → **0**. Shell defaults metadata without the key to `['user']` (sprint-005 S3 code chain, `extensionSystem.js:396`); no selective disable. The locked-screen suspension this implies is the documented S3 quirk (README Troubleshooting), not a guideline breach. |
+| M5 | Schema id base `org.gnome.shell.extensions`, path base `/org/gnome/shell/extensions` | ✅ | `extension/schemas/org.gnome.shell.extensions.opencode-limits.gschema.xml:5` — `id="org.gnome.shell.extensions.opencode-limits"`, `path="/org/gnome/shell/extensions/opencode-limits/"`; `metadata.json:7` `settings-schema` equals the id; `grep -c '<key name='` → 7 keys. |
+| M6 | Schema XML in the zip, filename `<schema-id>.gschema.xml` | ✅ | S5 **final zip listing** entry 3 = `schemas/org.gnome.shell.extensions.opencode-limits.gschema.xml`; `glib-compile-schemas --strict` OK on the zip extract (S5 transcript); no `gschemas.compiled` reliance — `gnome-extensions install` compiles at install time (research §7; sprint-002 S7). |
 
 ### Legal & policy
 
-| # | Rule | Evidence (S6 fills) |
-|---|---|---|
-| P1 | GPL-compatible distribution: GPL-3.0-or-later (`LICENSE` + SPDX headers) | |
-| P2 | No third-party code needing attribution (original work) | |
-| P3 | Not AI-generated in the guideline's sense — justification note drafted; author explains every line | |
-| P4 | No trademarked content beyond nominative references to "OpenCode" (flagged risk — reviewer judgment) | |
-| P5 | Code of Conduct: name/description/screenshots clean | |
+| # | Rule | Status | Evidence (filled by S6, 2026-12-11) |
+|---|---|---|---|
+| P1 | GPL-compatible distribution: GPL-3.0-or-later (`LICENSE` + SPDX headers) | ✅ | `LICENSE` — 674 lines, sha256 `3972dc9744f6…`, byte-identical to the canonical gnu.org GPL-3 text (S1); shipped in the zip byte-identically (S5 probe C + audit byte-compare); 9 SPDX headers (`grep -rl` → 9/9 files, S1); README `## License` states GPL-3.0-or-later. |
+| P2 | No third-party code needing attribution (original work) | ✅ | Every shipped module is original for this project: S1 headers name one copyright holder, S5's listing has no vendored module or third-party license file, and imports are GNOME platform libs only (`gi://…`, `resource:///…`, own `./lib/*.js`). No copied snippets, no fork lineage. |
+| P3 | Not AI-generated in the guideline's sense — justification note drafted; author explains every line | ✅ | The **AI-justification note** in "Coder feedback" (≤ 15 lines) with its pointers: `docs/research/*`, `docs/planning/architecture.md` A1–A14, sprint feedback 001–005, 548 test assertions, manual matrix 11/11. Rejection-marker greps in C6/C8, imaginary-API audit in sprint-004 S10. |
+| P4 | No trademarked content beyond nominative references to "OpenCode" (flagged risk — reviewer judgment) | ✅ (flagged) | "OpenCode" appears only nominatively: `metadata.json:3–4`, panel accessible name `extension.js:199`, prefs account strings. No logo/artwork/media in the repo or the zip (S5 listing), no affiliation claim. Precedent: EGO-**published** "Token Grill" (`tokengrill@sh02sahil.github.io`, pk 10690, v0.5.1 *Active*, shell 51) uses "OpenCode Go"/`opencode.ai` in its live description. Judgment risk remains (plan Risks 2); keep vs rename is the human's S8 call. |
+| P5 | Code of Conduct: name/description/screenshots clean | ✅ | Sprint-005 **S2**'s 58-row strings sweep (50 accurate / 4 fixed / 1 reported) — neutral product text only; `metadata.json` description factual; no screenshots/icons/media ship in the zip (S5 listing); no political or abusive content (X2). |
 
 ### Packaging
 
-| # | Rule | Evidence (S6 fills) |
-|---|---|---|
-| K1 | Zip contains only necessary files (no `tests/`, `scripts/`, docs, `.po`/`.pot`, build artifacts) | |
-| K2 | `LICENSE` present in the zip (or recorded EGO-side alternative) | |
-| K3 | Release zip = the audited `pack.sh` artifact (sha256 pinned) | |
+| # | Rule | Status | Evidence (filled by S6, 2026-12-11) |
+|---|---|---|---|
+| K1 | Zip contains only necessary files (no `tests/`, `scripts/`, docs, `.po`/`.pot`, build artifacts) | ✅ | S5 **final zip listing**: 13 entries — `metadata.json`, `extension.js`, `prefs.js`, `stylesheet.css`, `schemas/*.gschema.xml`, `lib/`×5, `LICENSE`, 2 packer dir entries. **No** `tests/`, `scripts/`, `docs/`, `po/`/`locale/`, `gschemas.compiled` or binaries; `unzip -t` clean (re-read 2026-12-11). |
+| K2 | `LICENSE` present in the zip (or recorded EGO-side alternative) | ✅ | `unzip -Z1 dist/…zip \| grep -x LICENSE` → `LICENSE`; shipped bytes sha256 `3972dc97…` = repo `LICENSE` (`unzip -p … LICENSE \| sha256sum`); S5 probe C (`--extra-source=../LICENSE`) + audit `REQUIRED` entry; no EGO-side fallback needed. |
+| K3 | Release zip = the audited `pack.sh` artifact (sha256 pinned) | ✅ | `dist/opencode-limits@malyshevio.github.io.shell-extension.zip` sha256 `769e6732f761…` (56 576 B, 2026-12-11 18:34:21 +0500), built by `./scripts/pack.sh` → `OK: zip audit passed (6 required entries present, nothing unexpected)`, exit 0 (S5). Repacking changes the sha (R-S5-1): S8 publishes exactly this artifact or re-pins. |
+
+### Current-guideline rows added at execution (D-S6-1 drift, 2026-12-11)
+
+| # | Rule | Status | Evidence (filled by S6, 2026-12-11) |
+|---|---|---|---|
+| X1 | Avoid interfering with the Extension System (SHOULD, case-by-case) | ✅ | `grep -rnE 'extensionSystem\|org\.gnome\.Shell\.Extensions\|DisableExtension\|EnableExtension\|ReloadExtension\|_callExtension' extension/ --include=*.js` → **no output** (the prefs `resource:///org/gnome/Shell/Extensions/…/prefs.js` import is the base class, not interference); the extension only adds its own indicator and never touches other extensions. |
+| X2 | Political Statements (MUST NOT) | ✅ | No political content anywhere: S2's strings sweep covers every user-visible string; `metadata.json` name/description are product text; no images, screenshots or media ship (S5 listing). |
+| X3 | Recommendations: "Use a linter" and "UI Design" (HIG) | ✅ (recommendation) | Not MUST rules. Style is consistent (C6); prefs follows HIG/libadwaita rows+groups (`prefs.js:41–104`) and sentence-case strings (S2 row #49). Advisory **A-S6-1**: no ESLint config ships — recommendation only, cannot fail review on its own. |
 
 ---
 
@@ -1886,3 +1918,160 @@ final-manifest.txt,file-types.txt,pack-final.log}`, probes
 - Ready for **S6** (K1–K3 evidence = this section) and **S7** (install smoke of
   `769e6732…`; note the zip may be repacked before then — re-read the sha from
   `dist/` at run time rather than hardcoding it).
+
+### S6 — EGO review-guidelines checklist + AI-justification note — ✅ done (verified 2026-12-11)
+
+**Status: audit complete — 31/31 checklist rows ✅, 0 FAIL, zero fixes needed,
+no product code and no non-sprint file touched.** The only file this task wrote
+is this sprint file. No row exposed a real violation; the two arguably-but-not
+judgment items (`Gio._promisify` at module load, the absent ESLint config) are
+recorded as R-S6-2 and A-S6-1 below instead of being "fixed" silently. No
+`pack.sh` run — repacking would change the S5-pinned zip sha (R-S5-1); the
+artifact was verified read-only.
+
+#### Guidelines re-fetch (execution time) and drift check
+
+Fetched **2026-12-11** from
+<https://gjs.guide/extensions/review-guidelines/review-guidelines.html> (same
+date as the plan's snapshot). Rule-by-rule delta against the Context notes:
+
+| Area | Plan snapshot (Context) | Current page (2026-12-11) | Delta |
+|---|---|---|---|
+| Licensing | GPL-compatible terms; attribution for third-party code | identical wording (“MUST be distributed under compatible terms”, attribution if code is reused) | none |
+| AI-generated | AI as a tool allowed; author must justify every line; rejection markers | identical (large unnecessary code, inconsistent style, imaginary APIs, LLM-prompt comments) | none |
+| Lifecycle | nothing before `enable()`; destroy / disconnect / remove all sources (even self-removing); `run_dispose()` discouraged | identical | none |
+| Imports | no `Gdk`/`Gtk`/`Adw` in shell; no `Clutter`/`Meta`/`St`/`Shell` in prefs; no `ByteArray`/`Lang`/`Mainloop` | identical | none |
+| Logging / binaries / obfuscation | no excessive logging; no binaries; readable JS | identical | none |
+| Clipboard / privileged subprocess | clipboard must be declared; privileged subprocess must not be user-writable | identical | none (neither is used) |
+| Metadata | well-formed, no unnecessary keys; uuid `extension-id@namespace`, `username.github.io` allowed, no `gnome.org`; stable `shell-version` only; `session-modes` dropped for user-only | identical (the `name` row also says it should not conflict with another extension) | none — name row covered by M1 + the conflict check |
+| GSettings | base id `org.gnome.shell.extensions`, base path `/org/gnome/shell/extensions`, XML in the zip, `<schema-id>.gschema.xml` | identical | none |
+| Unnecessary files | reviewer MAY reject clutter | identical | none |
+| CoC / political / trademarks | CoC for name/description/media; no political statements; no trademarked content without permission | identical | **political row was not in the plan's rows → X2 added** |
+| Extension system | *(not represented in the plan)* | “Avoid interfering with the Extension System” (SHOULD, case-by-case) | **X1 added** |
+| Linter / HIG | *(not represented in the plan)* | “Use a linter” and “UI Design” **recommendations** | **X3 added (recommendation row)** |
+
+No rule changed between the plan's snapshot and the execution-time fetch (both
+2026-12-11). The three added rows are current-guideline completeness, not drift
+that invalidates the plan. Rows: 28 plan rows + X1–X3 = **31**.
+
+#### Name-conflict check (EGO, read-only)
+
+Queries (2026-12-11, EGO's public JSON search, no login):
+`https://extensions.gnome.org/extension-query/?search=opencode&page=1..3`,
+`…?search=opencode%20limits`, plus the details page of the nearest hit
+(`…/extension/10690/token-grill/`).
+
+- **23 distinct hits** across the three `opencode` pages. EGO's search is
+  token/fuzzy (it matches leading “open…” and description text), so almost all
+  are unrelated: OpenMeteoWeather, OpenWeather, OpenAI Shortcuts, Open Anywhere,
+  OpenF1 Dashboard, OpenShift Alerts, OpenVPN3 Indicator, Open Bar, Openboxy
+  Alt-Tab, OpenRGB, etc.
+- **No extension is named “OpenCode” or “OpenCode Limits”; no UUID contains
+  `opencode`; nothing is a fork/parent of this project.** No name or UUID
+  conflict.
+- Same-category neighbours (context, not conflicts): **Token Grill**
+  (`tokengrill@sh02sahil.github.io`, pk 10690, v0.5.1 **Active**, shell 48–51) —
+  a multi-service usage-limit extension that already shows **“OpenCode Go”**
+  usage limits; it also proves nominative “OpenCode” use passes EGO review
+  (P4 evidence). **AI Limits** (`ai-limits@igor.lysenko`, pk 10870, shell 46–51)
+  — same category (Codex/Claude/Antigravity), no OpenCode support.
+- **Verdict:** keep “OpenCode Limits” / `opencode-limits@malyshevio.github.io`
+  — uniqueness is not the reason to rename; the trademark judgment (P4) remains
+  the human's S8 decision.
+
+#### AI-justification note (for the submission / reviewers — 15 lines)
+
+```
+This extension was developed with AI assistance; the author understands and can
+justify every line. It is small and conventional: 7 ESM modules for GJS, no build
+step, no bundler, no generated code.
+Research came first and is recorded: docs/research/opencode-api.md (documented API
+contract) and docs/research/gnome-shell.md (platform facts, machine-verified).
+Every module has a purpose; every non-obvious decision has an evidence-backed
+record in docs/planning/architecture.md (A1–A14) and the per-task feedback of
+docs/sprints/sprint-001.md … sprint-005.md, where deviations were measured,
+labelled and ratified rather than silently accepted.
+Covered by 548 offline assertions in six `gjs -m` suites plus a live client suite,
+and by the 11-line manual matrix on GNOME 51.2 Wayland (sprint-004 S11), including
+a 5× enable/disable teardown torture (S12).
+Rejection-marker self-check: no unused code; one consistent style (no minifier or
+transpiler); no LLM-prompt comments (`TODO|FIXME|prompt` grep empty); no imaginary
+APIs (every API call is in sprint-004 S10's 45–51 audit table). Ask the author anything.
+```
+
+#### Verification transcript (repo root, 2026-12-11, read-only)
+
+```
+$ for t in usage keys oauth oauth-manager signin prefs-account; do gjs -m tests/$t-test.js; done
+  usage ALL PASS (93) · keys ALL PASS (65) · oauth ALL PASS (67) · oauth-manager ALL PASS (121)
+  signin ALL PASS (97) · prefs-account ALL PASS (105)          → 548 assertions, 6/6 exit 0
+  (count = PASS lines per suite minus the final "ALL PASS"; the live client suite was not run — no traffic)
+
+$ for f in extension/extension.js extension/prefs.js extension/lib/*.js; do node --check "$f"; done
+                                                               → OK 7/7
+$ python3 -m json.tool extension/metadata.json >/dev/null      → JSON-OK
+$ python3 -c 'import json;m=json.load(open("extension/metadata.json"));print(list(m))'
+                                                               → ['uuid','name','description','shell-version','url','settings-schema']; unexpected []
+$ grep -c 'session-modes' extension/metadata.json              → 0
+$ grep -c '\.connect(' extension/extension.js                  → 7
+$ grep -c '\.disconnect(' extension/extension.js               → 7
+$ grep -rn 'log\.log|log\.error|console\.|print(' extension/   → 2 hits: extension.js:334, :425
+$ grep -rn 'run_dispose' extension/                            → no hits
+$ grep -rnE 'async[[:space:]]+disable' extension/extension.js  → only the comment at :338
+$ grep -rn 'gi://Gdk|gi://Gtk|gi://Adw|Gdk\.|Gtk\.|Adw\.' extension/extension.js extension/lib/
+                                                               → no output (exit 1)
+$ grep -rn 'gi://Clutter|gi://Meta|gi://St|gi://Shell|resource:///org/gnome/shell/ui' extension/prefs.js extension/lib/
+                                                               → no output
+$ grep -rn 'ByteArray|Mainloop|Lang\b|imports\.' extension/    → one comment (lib/oauth.js:446)
+$ grep -rniE 'clipboard|telemetry|analytics|sentry|mixpanel' extension/
+                                                               → none
+$ grep -rnE 'spawn|Subprocess' extension/                      → none  (.exec at keys.js:274 is RegExp.exec)
+$ grep -rnE 'extensionSystem|org\.gnome\.Shell\.Extensions|DisableExtension|EnableExtension|ReloadExtension|_callExtension' extension/
+                                                               → none
+$ find extension -type f -perm -u+x ; grep -rn '^#!' extension/ → none / none
+$ for f in extension/extension.js extension/prefs.js extension/lib/*.js; do grep -cP '\t' "$f"; done
+                                                               → 0 tabs in all 7 files
+$ grep -c '<key name=' extension/schemas/*.gschema.xml         → 7
+$ unzip -Z1 dist/*.zip | wc -l                                 → 13 entries
+$ unzip -Z1 dist/*.zip | grep -x LICENSE                       → LICENSE
+$ sha256sum dist/*.zip                                          → 769e6732…504760e
+$ sha256sum LICENSE; wc -l LICENSE                              → 3972dc97… / 674
+$ file -b on a fresh extract of the zip                         → 7 JavaScript, 1 JSON, 1 XML, 2 ASCII text + 2 dirs
+$ find . -newermt '2026-12-11 18:36' (excluding .git)            → only this sprint file (S6); dist/ untouched
+```
+
+No `gnome-extensions pack` was run: S5's audited artifact is the release zip and
+repacking would change its sha (R-S5-1). No `git` command was run (brief). The
+only network traffic was the read-only EGO search above — **zero `opencode.ai`
+requests**, zero key material touched.
+
+#### Reported for the planner / S8 / S9
+
+- **D-S6-1 (plan wording vs structure):** the S6 acceptance criterion says every
+  checklist row is a `- [x]` item, but the plan's checklist is five markdown
+  tables whose rows are not checkboxes. The tick therefore lives in a new
+  **Status** column (`✅` / `✅ (recommendation)`), one row per rule, no blank
+  evidence. No rule was dropped or merged.
+- **Pinned-fact correction (not a defect):** the plan's logging refs
+  `extension.js:331/422` are **334/425** today — the S1 SPDX header added 3 lines
+  at the top of the file. Cited both forms in C4. Same for the brief's “24-row
+  checklist”: the plan has **28** rows (5+9+6+5+3); with X1–X3 it is 31.
+- **R-S6-1 (S8 gate):** `shell-version` 45–51 is honest **today** (51.2 is the
+  running stable). Re-check at upload: if GNOME 52 has released, either add
+  `52` only after the 45–51 audit is extended to it, or leave the list as is —
+  never claim an unreleased version.
+- **R-S6-2 (reviewer judgment, no action now):** the only module-load-time side
+  effect is `Gio._promisify(Soup.Session.prototype, …)` (`lib/client.js:19`). It
+  creates no object, connects no signal and adds no source — the standard gjs
+  pattern — so L1 passes. If a reviewer asks, moving the call into the
+  `UsageClient` constructor is a one-line change with no test impact.
+- **A-S6-1 (recommendation only):** no ESLint config ships (the current page's
+  “Use a linter” is a recommendation, not a MUST; style is consistent per C6).
+  An optional sprint-006 nicety, not a review blocker.
+- **P4 remains a flagged risk, now with precedent:** Token Grill is published
+  (v0.5.1 Active) with “OpenCode Go” in its description, which is evidence that
+  nominative use in an integration is accepted — but the final keep/rename call
+  is the human's at S8 (plan Risks 2).
+- **Nothing blocked, nothing skipped:** all S6 acceptance boxes are ticked above;
+  the checklist is ready to be quoted in the submission (S8). Next in order:
+  **S7** (fresh-profile install smoke of the S5 zip).
