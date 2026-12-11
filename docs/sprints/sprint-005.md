@@ -491,15 +491,28 @@ Consumes S3's troubleshooting draft.
 
 **Acceptance criteria:**
 
-- [ ] `grep -n 'implementation starting\|once implemented\|PKCE\|planned GPL'`
-      README.md prints nothing.
-- [ ] README has the five sections of note 1 (`grep -n '^##'`), and every
+- [x] `grep -n 'implementation starting\|once implemented\|PKCE\|planned GPL'`
+      README.md prints nothing. — verified: `CLEAN`; each pattern counted 0
+      (`grep -c`), plus 0 for the related stale forms `research complete`,
+      `OAuth 2.0`, `bar widget`. See the S4 stale-claims table.
+- [x] README has the five sections of note 1 (`grep -n '^##'`), and every
       setting key name appears (`grep -n 'show-consumption\|polling-interval\|key-auto-detect\|api-key\|oauth-'`).
-- [ ] Every command in the Install/Troubleshooting/Uninstall sections is one
+      — verified: `Install` (`:45`), `Settings reference` (`:101`),
+      `Authentication` (`:144`), `Troubleshooting` (`:195`), `Uninstall`
+      (`:292`); all 7 keys in the reference table and cross-checked against
+      `gsettings --schemadir … list-keys` → 7/7.
+- [x] Every command in the Install/Troubleshooting/Uninstall sections is one
       the reader can run verbatim (UUID spelled out consistently as
       `opencode-limits@malyshevio.github.io`; the pack.sh path is the one
-      shown for building).
-- [ ] The S3 troubleshooting paragraph is present and matches the S3 verdict.
+      shown for building). — verified: 13 fenced `bash` blocks extracted,
+      `bash -n` all OK; the safe/read-only ones were executed (`gsettings
+      --schemadir … list-keys/get`, `gnome-extensions list`, `gnome-extensions
+      info`, `journalctl -o cat`), the destructive ones only checked against
+      their `--help`/usage. UUID full form appears 17×, no shorthand form.
+- [x] The S3 troubleshooting paragraph is present and matches the S3 verdict.
+      — verified: `### The indicator disappears while the screen is locked`
+      (`:207–226`); one clause softened per S3's permission (deviation
+      **D-S4-2**), the verdict statement itself verbatim in substance.
 
 **Verification (runnable):**
 
@@ -1425,3 +1438,142 @@ no `gnome-extensions enable/disable`, no network traffic. The one journal line
 this task caused is the transient `org.gnome.Shell.Extensions@11` D-Bus
 activation from the plan's own read-only `gnome-extensions info` command.
 Zero secrets touched (no key material read at all).
+
+### S4 — README / user docs final — ✅ done (verified 2026-12-11)
+
+**File written (1):** `README.md` (rewritten; write-set exception recorded in
+Context). No other repo file was touched (no git commands run per the brief).
+`README.md` is 460 lines, 12 `##` sections; the five user-facing sections are
+new, the existing Goals / Project map / How it works / Development / Roadmap
+sections were kept and corrected.
+
+**The 6 stale claims — before → after (grep table):**
+
+| # | Stale claim (old README) | Now | Verified gone |
+|---|---|---|---|
+| 1 | Status callout "research complete, implementation starting" (old `:7`) | "implemented — milestones M1–M4 accepted, M5 (release readiness) in progress" (`:8–10`), with the honest live-test platform pointer | `grep -c 'research complete'` = 0, `'implementation starting'` = 0 |
+| 2 | "### Quickstart (once implemented)" (old `:117`) | "### Quickstart" under Development (`:424`) with the three real scripts | `grep -c 'once implemented'` = 0, `'Quickstart (once'` = 0 |
+| 3 | Goal 2 "three progress bars with **remaining** limit" (old `:13`) | consumption default (`N% used`, fill = percent used) + the "Show consumption" switch for the `N% left` view (`:16–20`) | `grep -c 'remaining\*\* limit'` = 0 |
+| 4 | Goal 3 "OAuth 2.0 (PKCE) via the browser … (roadmap M3)" (old `:17–18`) | the OpenCode CLI's browser **device flow** (one-time code, no manual key) (`:21–24`); Authentication §2 spells the flow out | `grep -c 'PKCE'` = 0, `'OAuth 2.0'` = 0 |
+| 5 | Project map `lib/` "api client, key resolver, bar widget, formatter" (old `:58`) | the five real modules: `client.js`, `keys.js`, `oauth.js`, `signin.js`, `usage.js`, each with its actual role (`:346–350`) | `grep -c 'bar widget'` = 0 |
+| 6 | Notes "License: planned GPL-3.0-or-later (EGO requirement)" (old `:148`) | "## License": `GPL-3.0-or-later — see [LICENSE](LICENSE)`, copyright `Copyright (C) 2026 Ilya Malyshev` matching the SPDX headers (`:444–449`) | `grep -c 'planned GPL'` = 0 |
+
+The authoritative acceptance grep prints nothing:
+`grep -n 'implementation starting\|once implemented\|PKCE\|planned GPL' README.md`
+→ no output (`CLEAN`).
+
+**Structure checklist (plan note 1 + brief):**
+
+| Item | Where | State |
+|---|---|---|
+| Install — 3 paths (GUI / CLI zip / git checkout), first-discovery re-login, dev-symlink warning | `## Install` `:45–100` | ✅ |
+| Settings reference — all 7 keys + prefs-group mapping + safe `gsettings --schemadir` inspection | `## Settings reference` `:101–142` | ✅ |
+| Authentication — manual key / Sign in with OpenCode (device flow) / auto-detect, precedence manual → session → auto-detect | `## Authentication` `:144–193` | ✅ |
+| Troubleshooting — S3 lock-screen paragraph, first discovery, `journalctl`, backoff/offline, key-expired resolution, settings reset | `## Troubleshooting` `:195–290` | ✅ |
+| Uninstall — optional settings erase (schema-aware) then disable/uninstall/manual removal | `## Uninstall` `:292–321` | ✅ |
+| Goals + Non-goals kept, consumption default + device flow + auto-detect chain corrected | `:12–43` | ✅ |
+| Project map reflects today's tree (`LICENSE`, `CHANGELOG.md`, `lib/` 5 modules, `tests/` suites + `fixtures/keys/`) | `:323–381` | ✅ |
+| How it works / Development / Roadmap kept truthful (`pack.sh` is the only build path; plain `pack extension/` warned against) | `:383–442` | ✅ |
+| License section GPL-3.0-or-later + copyright matching SPDX | `:444–449` | ✅ |
+| Notes: UUID/name still "provisional until publication" (plan note 4 — not decided here) + honest platform/privacy notes | `:451–460` | ✅ |
+
+**Verification transcript (repo root, 2026-12-11):**
+
+```
+$ grep -n 'implementation starting\|once implemented\|PKCE\|planned GPL' README.md && echo STALE || echo CLEAN
+CLEAN
+$ grep -c -- 'research complete' README.md        → 0
+$ grep -c -- 'bar widget' README.md               → 0
+$ grep -c -- 'OAuth 2.0' README.md                → 0
+
+$ grep -n '^## ' README.md
+12:## Goals    45:## Install    101:## Settings reference    144:## Authentication
+195:## Troubleshooting    292:## Uninstall    323:## Project map
+383:## How it works    402:## Development    432:## Roadmap
+444:## License    451:## Notes
+$ grep -c 'opencode-limits@malyshevio.github.io' README.md → 17   # full UUID only, no shorthand
+
+$ SCHEMA_DIR="$HOME/.local/share/gnome-shell/extensions/opencode-limits@malyshevio.github.io/schemas"
+$ gsettings --schemadir "$SCHEMA_DIR" list-keys org.gnome.shell.extensions.opencode-limits
+api-key  key-auto-detect  oauth-access-token  oauth-expires-at
+oauth-refresh-token  polling-interval  show-consumption            # 7/7 match the table
+$ gsettings --schemadir "$SCHEMA_DIR" get … polling-interval → 300 # default in the table
+$ gnome-extensions list | grep opencode-limits → opencode-limits@…  # command works verbatim
+$ gnome-extensions info opencode-limits@…      → Enabled: Yes / State: ACTIVE
+$ gnome-extensions help install/reset/uninstall                 # every subcommand used exists
+$ gsettings help reset / help reset-recursively                 # both subcommands used exist
+$ dconf help reset            → "reset [-f] PATH"               # -f used as documented
+$ gsettings help reset | head → "[--schemadir SCHEMADIR]"       # option placement used is valid
+
+# all fenced bash blocks parsed (code fences, incl. the blockquoted one, stripped):
+$ python3 extract 13 bash blocks → /tmp/opencode/readme-blocks.sh && bash -n …
+BASH-N-ALL-OK
+# markdown structure: 30 fences (even = 15 well-formed blocks), tables column-consistent,
+# every local link target exists (AGENTS.md, LICENSE, ROADMAP.md, docs/research/*), every
+# #anchor (notes, uninstall) matches a heading slug.
+
+$ for f in tests/{usage,keys,oauth,oauth-manager,signin,prefs-account}-test.js; do gjs -m "$f"; done
+usage ALL PASS / keys ALL PASS / oauth ALL PASS / oauth-manager ALL PASS
+signin ALL PASS / prefs-account ALL PASS                        # 6/6 (doc-only change)
+$ ./scripts/pack.sh | grep -E 'OK:|warning'
+OK: checkout schema compiled (…)  OK: packed …/dist/opencode-limits@….zip
+note: lib/ shipped via --extra-source=lib
+warning: plain 'gnome-extensions pack extension/' omits lib/ …
+OK: zip audit passed (5 required entries present, nothing unexpected)   # pack-exit=0
+```
+
+The one command reference that needed correction against the plan's text:
+`gsettings list-keys org.gnome.shell.extensions.opencode-limits` **fails** on
+this machine (`No such schema`) because extension schemas are not in GLib's
+default search path. The README therefore documents
+`gsettings --schemadir "$SCHEMA_DIR" …` (verified working for `list-keys`,
+`get`, and `reset`/`reset-recursively` per `gsettings help`) instead of the
+bare form.
+
+**Deviations / issues for the planner**
+
+- **D-S4-1 (plan defect, reported not silently worked around) — install
+  path (a) as planned is not executable:** the plan says "download/build the
+  zip and install with *Extension Manager* (GUI, recommended)". The installed
+  Extension Manager (mattjakeman 0.6.5) has **no local-zip install**: its
+  documented feature set is browse/install from extensions.gnome.org;
+  `gresource list /usr/bin/extension-manager` contains no file chooser / zip
+  handler, and its README lists only EGO browsing, install, removal,
+  enable/disable. The README's path 1 is therefore: *install from
+  extensions.gnome.org once published* (Extension Manager or the website), with
+  an explicit note that Extension Manager does not install local zips yet and
+  unpublished builds use the CLI path 2. **Impact on S9 line 2** ("fresh
+  install from Extension Manager"): the human should use
+  `gnome-extensions install --force <S5 zip>` (the CLI route proven by S7)
+  instead; the acceptance wording allows the S7 smoke to stand as the
+  fresh-profile evidence if a GUI install is not possible.
+- **D-S4-2 (permitted softening, S3 note 4) — the `State: INACTIVE` clause is
+  gone.** S3 flagged it as code-derived, not live-captured. The paragraph now
+  says `gnome-extensions info` *still lists the extension as enabled*, settings
+  are untouched and no error is recorded, instead of quoting the state string.
+  Everything else (GNOME 48+, shield **or** lock screen, even with
+  `lock-enabled=false`, auto-return on unlock, disable/enable + log fallback,
+  `reload.sh` only parenthesized as the dev shortcut) follows S3's draft and
+  verdict.
+- **D-S4-3 (documented reality beats plan wording) — settings commands use
+  `--schemadir`**; see the transcript note above. Also added
+  `dconf reset -f /org/gnome/shell/extensions/opencode-limits/` as the
+  after-uninstall route (works without the schema; verified with
+  `dconf help reset`), and ordered Uninstall as *erase settings first, then
+  uninstall* because the schema lives inside the extension directory.
+- Path 1's "Extension Manager does not currently install local zip files" is a
+  deliberately explicit limitation note (0.6.5). If the planner prefers the
+  README to stay silent about it, that is a one-line removal — flagged rather
+  than assumed.
+- The `## Roadmap` "Phase 3" row was stale (`⬜ M1 scaffold → …`); now
+  `✅ M1–M4 accepted · 🚧 M5 release readiness`.
+- **CHANGELOG entry owed by this task** (write-set note — orchestrator writes
+  it at the release commit, v0.4.0 precedent). Suggested bullet:
+  `- README: final user docs — install (3 paths), settings reference, the three
+  authentication options, troubleshooting, uninstall, and a GPL-3.0-or-later
+  license section.`
+
+**Remaining / manual:** the README's GUI path 1 can only be exercised after
+publication (S8/S9); every CLI path and every `gsettings`/`journalctl` form was
+dry-run or run read-only as shown. Zero `opencode.ai` traffic, zero secrets
+touched, no git commands run.
