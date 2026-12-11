@@ -202,6 +202,14 @@ those environments is the missing evidence.
 `opencode-limits@malyshevio.github.io` as-is for publication. If EGO review
 objects to the brand, only the display name may change — the UUID is final.
 
+**PUBLISHED (human go, 2026-12-11):** uploaded to
+<https://extensions.gnome.org/extension/12256/opencode-limits/> (Version 1,
+shell 45–51, status **Unreviewed** — reviewer email to follow). GitHub release
+`v1.0.0` carries the pinned artifact (`opencode-limits@…shell-extension.zip`,
+sha256 `769e6732…`). Post-publish README flips done (listing link replaces the
+provisional note). Remaining post-publish checks: the EGO one-click GUI
+install leg after approval, and the review outcome itself.
+
 **Copyright decision (human, 2026-12-11):** `Ilya Malyshev` confirmed as the
 copyright holder in `LICENSE` and the 9 SPDX headers (the sprint-005 S1
 default, confirmed in S8 §0 / gate row 6).
