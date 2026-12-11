@@ -280,7 +280,7 @@ a separate, still-valid path (**unverified live**); `gnome-shell-test-tool
 flag). The smoke-test pattern is the headless harness in §6 item 1.
 
 **Harness hazards & Eval observability (verified sprint 002 S8 / sprint 004
-S7, S11, S12 — 2026-12-10…11):**
+S7, S11, S12 / sprint 005 S7, S9 — 2026-12-10…11):**
 
 - **Shared-dconf hazard:** a throwaway session's `gnome-extensions
   disable/enable` can write the **user's real** `org.gnome.shell
@@ -328,13 +328,27 @@ S7, S11, S12 — 2026-12-10…11):**
   It can assert **set equality** only; write-order contracts need a
   `Gio.Settings` API-level recording shim or the mock suite (architecture
   A9 rule 5).
-- **Real-session screenshots** (sprint-004 S11): `org.gnome.Shell.Screenshot`
-  D-Bus is caller-restricted on 51 (AccessDenied for ordinary clients) and
-  `grim` is unsupported on this compositor; the XDG portal
-  (`org.freedesktop.portal.Screenshot`, non-interactive/silent) works without
-  unsafe mode. Screenshots are possible pre-unsafe-mode; panel/menu
-  interaction is not (needs `global.context.unsafe_mode = true` via Looking
-  Glass or `--unsafe-mode`).
+- **Shared-HOME `install` quirk (sprint-005 S7, 2026-12-11, gnome-extensions
+  51.2):** `gnome-extensions install --force` with only `XDG_DATA_HOME`
+  redirected (real `HOME`) fails with `Can't recursively copy directory`
+  (exit 2) — even for a minimal 1 122-byte fixture extension; it succeeds once
+  `HOME` **or** `XDG_CACHE_HOME` is isolated too (`XDG_STATE_HOME` alone is not
+  enough). Root cause not established. Harness rule: isolate the whole
+  `HOME`/XDG set (or at least `XDG_CACHE_HOME`) together with `XDG_DATA_HOME` —
+  also a stricter fresh profile. Full record in §7 (sprint-005 D-S7-1/R-S7-1).
+- **Real-session screenshots (sprint-004 S11; amended sprint-005 S9, 2026-12-11):**
+  `org.gnome.Shell.Screenshot` D-Bus is caller-restricted on 51 — the
+  `DBusSenderChecker` accepts only `org.gnome.SettingsDaemon.MediaKeys` and the
+  portal backend, so direct `gdbus` gets `Screenshot is not allowed` — and
+  `grim` is unsupported on this compositor. The XDG portal
+  (`org.freedesktop.portal.Screenshot`, non-interactive/silent) worked without
+  unsafe mode in sprint-004 S11 but is **flaky**: in the sprint-005 S9 session
+  it produced no Response signal within 20 s. The reliable route is in-process
+  from Eval (unsafe mode): `Shell.Screenshot.screenshot_stage_to_content()` +
+  `Shell.Screenshot.composite_to_stream()` (the same C path the PrintScreen
+  keybinding uses) → full-stage PNG, then crop. Screenshots via the in-process
+  route need unsafe mode; panel/menu interaction likewise
+  (`global.context.unsafe_mode = true` via Looking Glass or `--unsafe-mode`).
 
 ## 7. Packaging & publishing
 
@@ -349,7 +363,9 @@ gnome-extensions enable <uuid>
   `stylesheet*.css`, `schemas/`, `po/` — **everything else needs
   `--extra-source`** (classic packaging bug; verify zip contents).
 - **Packer behavior verified on the dev machine (gnome-extensions 51.1,
-  gjs 1.90.1 — sprint 001 / S7, 2026-12-09):**
+  gjs 1.90.1 — sprint 001 / S7, 2026-12-09; **re-verified 2026-12-11 on
+  gnome-extensions 51.2 / gjs 1.90.2 (sprint-005 S5/S7) — behaviours below
+  unchanged**):**
   - `pack --out-dir=<dir>` **segfaults (exit 139)** when the out-dir does not
     exist (5 observed crashes) — `mkdir -p` it first (`scripts/pack.sh` does).
   - The packer is stricter than the bullet above suggests: it ships
@@ -384,6 +400,44 @@ gnome-extensions enable <uuid>
     the zip) → loud failure. Plain `gnome-extensions pack extension/` omits
     `lib/` entirely once the extension uses it — `./scripts/pack.sh` is the
     supported path.
+- **Nonexistent `--extra-source` is ignored SILENTLY (verified sprint-005 S5
+  probe C4, 2026-12-11, gnome-extensions 51.2):** a wrong `--extra-source`
+  path packs fine (`pack-exit=0`) with **no warning** and simply no entry —
+  and since a whitelist can never *require* entries, the only real guard is a
+  **required-entries audit that fails the build** (`scripts/pack.sh`'s
+  `REQUIRED` set, negative-tested N2) plus a byte-compare of shipped vs
+  canonical files (N4). Proven for the LICENSE route: `--extra-source=../LICENSE`
+  ships the repo-root file at the zip root (`..` resolves **relative to the
+  source directory**, not the cwd — probe C2; absolute paths also work, C3);
+  a stray `extension/LICENSE` is filtered out like any other stray file
+  (probe A). Route verified on 51.2 only — 45–48 packers unverified
+  (sprint-005 R-S5-2).
+- **The zip is NOT byte-reproducible (verified sprint-005 S5, 2026-12-11,
+  gnome-extensions 51.2):** the packer stamps the `schemas/` **directory
+  entry** mtime at pack time, so every run yields a **different zip sha256**
+  with identical per-entry content (four shas over four runs; per-entry sha256
+  manifests identical), and entry **order** may differ between runs (`lib/`
+  enumeration — sprint-005 S7). Pin the artifact sha at build time and compare
+  **sorted per-entry manifests**, never zip bytes. Consequence for releases:
+  publish exactly the pinned artifact; any repack (even a metadata typo fix)
+  needs a new pin and a fresh install-smoke.
+- **`install` into a redirected profile fails on a shared `HOME` (verified
+  sprint-005 S7, 2026-12-11, gnome-extensions 51.2):** with only
+  `XDG_DATA_HOME` overridden (real `HOME`), `gnome-extensions install --force`
+  fails `Can't recursively copy directory` (exit 2) — even for a minimal
+  1 122-byte fixture extension; it succeeds once `HOME` **or**
+  `XDG_CACHE_HOME` is isolated too (`XDG_STATE_HOME` alone does not help).
+  Root cause not established. Harness rule (§6): isolate `HOME` (or at least
+  `XDG_CACHE_HOME`) together with `XDG_DATA_HOME` (sprint-005 D-S7-1/R-S7-1).
+- **`uninstall` of a *running* extension needs a re-login to come back
+  (sprint-005 S9, D-S9-1):** `extensionDownloader.uninstallExtension()` calls
+  `Main.extensionManager.unloadExtension()`, which drops the extension object
+  from the running shell's map, and `_loadExtensions()` runs only at shell
+  start (51.2 `extensionSystem.js`) — so an immediate re-install stays
+  invisible until the next shell process. For an in-session replacement, remove
+  the installed directory (`rm -rf …/<uuid>`; the README uninstall route) and
+  use `install-dev.sh`/`reload.sh`; use the CLI `uninstall` for real removal
+  (verified clean in the sprint-005 S7 smoke).
 - `gnome-extensions upload --accept-tos` (Shell 49+) uploads to EGO directly.
 - EGO review essentials: GPL-compatible license (GPL-3.0-or-later OK);
   **"Extensions must not be AI-generated"** — AI assistance is allowed as a

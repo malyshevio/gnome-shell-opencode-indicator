@@ -16,7 +16,7 @@ goal list.
 |---|---|---|---|
 | 1 | Research: OpenCode API | ✅ done | `docs/research/opencode-api.md` (verified 2026-12-09) |
 | 2 | Research: GNOME Shell platform | ✅ done | `docs/research/gnome-shell.md` (verified 2026-12-09) |
-| 3 | Implementation | 🚧 in progress | M1 ✅ (`docs/sprints/sprint-001.md`), M2 ✅ (`docs/sprints/sprint-002.md`), M3 ✅ (`docs/sprints/sprint-003.md`), M4 ✅ (`docs/sprints/sprint-004.md`) — M5 next |
+| 3 | Implementation | ✅ done | M1 ✅ (`docs/sprints/sprint-001.md`), M2 ✅ (`docs/sprints/sprint-002.md`), M3 ✅ (`docs/sprints/sprint-003.md`), M4 ✅ (`docs/sprints/sprint-004.md`), M5 ✅ (`docs/sprints/sprint-005.md`) — all milestones accepted 2026-12-11; next: **publication** (human's call — the project is ready-to-publish, see "Release & post-publish") |
 
 ## Milestones (Phase 3)
 
@@ -137,30 +137,62 @@ subscription / network error / no key configured; manual test matrix in the
 sprint file checked on the dev machine; `disable()` leaves no sources,
 signals, or actors (verified in Looking Glass).
 
-### M5 — Release readiness (next)
+### M5 — Release readiness — ✅ done
+
+**Status:** ✅ done — accepted 2026-12-11 (planner verdict **PASS**) —
+**ready to publish; publication itself is the human's call and remains open**
+(nothing has been uploaded — `docs/sprints/sprint-005.md` S8 opens with
+"NOT PUBLISHED"). Evidence: `docs/sprints/sprint-005.md` (S1–S9 feedback — S7
+fresh-profile smoke, S9 real-session human checks, S6 31/31 EGO checklist,
+S8 runbook + gate — and the `Verification verdict` line). Acceptance read: the
+clean zip installs on a fresh profile via the standard install route (S7's
+dconf-isolated 60-assertion smoke + S9's real-session install cycle on the
+pinned artifact; the "from Extension Manager" leg was executed as the **CLI
+install route** — Extension Manager 0.6.5 has no local-zip install,
+D-S4-1/D-S9-3 — and the literal GUI leg is the post-publication one-click
+install from EGO, runbook §F step 5.2); the checklist is fully ticked (S6
+31/31); ready-to-publish = S8 runbook + pre-upload gate + submission text.
 
 - `scripts/pack.sh` produces the EGO zip; zip contents audited
-  (`--extra-source` completeness).
-- README/user docs final; **fix the stale "plain `gnome-extensions pack` must
-  work" wording in README/AGENTS** (sprint-002 S7 — orchestrator's release
-  edit); license header (GPL-3.0-or-later); strings review incl. the **stale
-  prefs polling subtitle** («Takes effect in a later milestone» — false since
-  M2; folded from sprint-004 S11 note 2) and the cosmetic `pack.sh` warning
-  text hardcoding "51.1" (sprint-004 S10 note 2); EGO review-guidelines
-  checklist (incl. clean `disable()`, no excessive logging, AI-assisted code
-  fully understood and justified).
-- **CHANGELOG.md M4 entries** (still `## [Unreleased]` → "nothing yet" while
+  (`--extra-source` completeness). ✔ (S5: `LICENSE` ships via
+  `--extra-source=../LICENSE`; audit `REQUIRED` = 6 entries; the packer's
+  silent nonexistent-`--extra-source` miss is guarded by the audit + a
+  byte-compare — probe C4.)
+- README/user docs final; license header (GPL-3.0-or-later); strings review
+  incl. the **stale prefs polling subtitle** («Takes effect in a later
+  milestone» — false since M2; folded from sprint-004 S11 note 2) and the
+  cosmetic `pack.sh` warning text hardcoding "51.1" (sprint-004 S10 note 2);
+  EGO review-guidelines checklist (incl. clean `disable()`, no excessive
+  logging, AI-assisted code fully understood and justified). ✔ (S1/S2/S4/S6;
+  S2 sweep = 58 rows + 2 further prefs one-liners; deviations ratified in
+  `docs/planning/architecture.md` A15.)
+- ~~**fix the stale "plain `gnome-extensions pack` must work" wording in
+  README/AGENTS** (sprint-002 S7 — orchestrator's release edit)~~ — done
+  pre-sprint in commit `95e3ce2` (sprint-005 Context "verified-done items";
+  struck at acceptance 2026-12-11).
+- ~~**CHANGELOG.md M4 entries** (still `## [Unreleased]` → "nothing yet" while
   S2–S6/S8/S9 are user-visible; flagged since sprint-004 S5 note 5; Keep a
-  Changelog format — release-side).
+  Changelog format — release-side).~~ — done in the v0.4.0 release commit
+  (sprint-005 Context; struck at acceptance). The **M5** user-visible entries
+  (S2 prefs wording, S4 README docs) are owed at the 1.0.0 release commit the
+  same way (release & post-publish list).
 - **One-look confirmation of the line-4 hint fix in the real session** after
   the next shell start: open a popup with a long error hint (or let a key
   expire) and confirm the hint wraps onto two lines without widening the popup
-  (folded from sprint-004 S12; the only outstanding M4 confirmation).
+  (folded from sprint-004 S12; the only outstanding M4 confirmation). ✔ (S9
+  line 1: measured `hintLines=2`, menuW 364 = 364 = 364 across states;
+  human-confirmed on screen.)
 - **Runtime-disabled-while-enabled investigation** (sprint-004 S11 line-4
   work): the extension was found disabled at runtime while settings showed
   enabled and `GetExtensionErrors` was empty; re-enabled via `reload.sh`.
-  Cause unknown — investigate or document as a known environment quirk.
-- Optional: `gnome-extensions upload` submission.
+  Cause unknown — investigate or document as a known environment quirk. ✔ (S3:
+  **cause identified** — environment quirk, lock-screen/screen-shield
+  interplay (GNOME 48+), code-proven on the installed 51.2 gresource with 9
+  journal recurrences across two boots and the `loading default theme
+  (Adwaita)` discriminator; by design, no code change; documented in README
+  Troubleshooting. Confirmed live by S9 line 4's lock/unlock cycle.)
+- Optional: `gnome-extensions upload` submission. — prepared, not executed
+  (S8 runbook §A/§B + gate; the human decides).
 
 **Field reports welcome:** X11 sessions and GNOME 45–47 remain
 audit-verified / live-unverified (sprint-004 S10/S11) — a user report from
@@ -170,8 +202,54 @@ those environments is the missing evidence.
 `opencode-limits@malyshevio.github.io` as-is for publication. If EGO review
 objects to the brand, only the display name may change — the UUID is final.
 
+**Copyright decision (human, 2026-12-11):** `Ilya Malyshev` confirmed as the
+copyright holder in `LICENSE` and the 9 SPDX headers (the sprint-005 S1
+default, confirmed in S8 §0 / gate row 6).
+
+**Standing caveats (recorded; none fail acceptance):** X11 + GNOME 45–47 are
+audit-verified / live-unverified (field reports remain welcome — see Risks);
+the release zip is **not byte-reproducible** (R-S5-1) — sha256 `769e6732…` was
+pinned at S5 and never repacked (S6/S7/S8 re-checked), so **publish exactly
+that artifact** or re-pin + re-smoke; `State: INACTIVE` while the screen
+shield is up is S3 code-derived and was **not** re-captured live (D-S9-5).
+
 **Acceptance:** clean zip installs from Extension Manager on a fresh profile;
-checklist in the sprint file fully ticked; published or ready to publish.
+checklist in the sprint file fully ticked; published or ready to publish. —
+**PASS** (first leg via the equivalent CLI install route per D-S4-1; see
+Status).
+
+## Release & post-publish (open — human's call; orchestrator executes)
+
+Nothing below blocks M5 acceptance ("ready to publish" is the acceptance
+state). Order follows the `docs/sprints/sprint-005.md` S8 §F publish runbook.
+
+1. **Human go/no-go** on publication. Pre-upload gate (S8 §E): rows 1–9 + 15
+   ✅, S9 done ✅; still owed at the release commit — the CHANGELOG `1.0.0`
+   entry (folding M5's owed bullets: S2 prefs wording, S4 README docs) and the
+   `v1.0.0` tag (row 10/11), plus the human's EGO account (row 12).
+2. **GitHub release on `v1.0.0`** with the pinned zip **attached** and its
+   sha256 `769e6732f761…504760e` in the release notes (`dist/` is gitignored,
+   so the tag alone does not carry the uploaded bytes — R-S8-4). **Do not
+   repack** after pinning (R-S5-1).
+3. **Upload** to EGO (CLI `gnome-extensions upload --accept-tos <zip>` or the
+   web route — S8 §A/§B; credentials: never `-p` on a command line) and verify
+   (S8 §F step 3: public API 200 + read-back of name/description/
+   `shell-version`; record the EGO pk + review URL).
+4. **Post-publish doc flips** (orchestrator — `README.md` is outside the
+   planner/coder write sets): the "provisional until publication" note →
+   published, with the **EGO listing link** (R-S8-2); the README "AI
+   assistance" subsection verbatim from S8 §D (R-S8-3 — the durable reviewer
+   channel); the `pack.sh` "ships lib/" nit → "ships `lib/` + `LICENSE`"
+   (R-S5-3); optional dev-note that `gnome-extensions uninstall` of a *running*
+   extension needs a re-login to rediscover (D-S9-1).
+5. **Post-publish checks** (S8 §F step 5): live listing read-back (name,
+   description, homepage, `shell-version` matrix 45–51), one-click install
+   from EGO once — the literal Extension-Manager GUI leg of the M5 acceptance
+   (D-S4-1) — then uninstall or keep.
+6. **Tracked cosmetic backlog (post-1.0, not scheduled):** the R1 countdown
+   composition (`resets in now`/`resets in unknown`) — S2's option (b)
+   rewording + two test-expectation updates, via a normal plan (A15 ruling:
+   accepted as-is for 1.0.0); optional ESLint config (A-S6-1).
 
 ## Risks / open items
 
@@ -207,10 +285,12 @@ checklist in the sprint file fully ticked; published or ready to publish.
   it) — best-effort by design; the token wipe is unconditional and does not
   depend on it.
 - Re-login note (updated 2026-12-11): the S11 re-login landed the M4 JS in
-  the real session (sprint-003's pre-M3 caveat is closed). Residual: the
+  the real session (sprint-003's pre-M3 caveat is closed). ~~Residual: the
   **line-4 hint fix landed after that re-login**, so the real session runs
   pre-fix hint JS (ESM cache) until the next shell start — the one-look
-  confirmation is folded to M5.
+  confirmation is folded to M5.~~ — closed 2026-12-11 (sprint-005 S9 line 1):
+  the end-of-sprint re-login landed the fix and the one-look confirmed the
+  2-line wrap at unchanged popup width (human on-screen confirmation).
 - dconf hazards (architecture A9 — 5 rules since 2026-12-11 — and research
   §6 "Harness hazards"): (i) one-shot writers must call the **static**
   `Gio.Settings.sync()` before exit (no per-instance `.sync()`) — short-lived
@@ -250,17 +330,25 @@ checklist in the sprint file fully ticked; published or ready to publish.
   "Manual checks") and `docs/sprints/sprint-002.md` (S6–S8 "Manual checks":
   click-open throttle, polling-interval re-arm, unlink-first zip install,
   post-unlock re-check), run in the real session after the first re-login.
-  (Sprint-004's M4 interactive lines are done — S11, 11/11.)
+  (Sprint-004's M4 interactive lines are done — S11, 11/11. Sprint-005's S9
+  human lines are done — 5/5 incl. two on-screen confirmations.)
 - Packer danger (sprint-002 S7; research §7 updated 2026-12-10):
   `gnome-extensions install --force` over the dev **symlink** EMPTIES the
   symlink's target (the repo's `extension/`) before failing — always unlink
   first (`rm -f <extdir>`) and restore with `./scripts/install-dev.sh`
   afterwards (it refuses to clobber a real directory).
-- README + AGENTS "plain `gnome-extensions pack` must work" wording is stale
-  (sprint-002 S7): plain `pack extension/` now omits `lib/` and yields a zip
-  that cannot load — `./scripts/pack.sh` is the supported path. **The
-  orchestrator fixes those two files** at release time (planner-verdict
-  follow-up).
+- ~~README + AGENTS "plain `gnome-extensions pack` must work" wording is stale~~
+  (sprint-002 S7) — resolved pre-sprint in commit `95e3ce2` (verified
+  2026-12-11, sprint-005 Context): both files now direct to
+  `./scripts/pack.sh` and state that plain `pack extension/` omits `lib/`.
+- Release-artifact reproducibility (sprint-005 R-S5-1, open until publish):
+  the release zip is **not byte-reproducible** (the packer stamps the
+  `schemas/` dir-entry mtime; entry order varies between runs). The published
+  bytes must be **exactly** `dist/…shell-extension.zip` sha256
+  `769e6732f761…504760e` (pinned at S5, S7-smoke-tested, never repacked) —
+  attach it to the GitHub release with its sha (post-publish item 2). Any
+  repack (even a one-line metadata edit) invalidates the pin **and** the
+  S7/S9 install evidence: re-pin and re-smoke, never repack silently.
 - ~~Bar height equals the menu-row content height~~ (S5 finding B) — resolved
   2026-12-11 (sprint-004 S6): the `St.Bin` wrapper route shipped (row stretch
   lands on the wrapper, the track keeps its CSS `height: 0.6em` = 7 px
@@ -270,8 +358,8 @@ checklist in the sprint file fully ticked; published or ready to publish.
   aborts the extension; the safe 45–51 form stays rgba/hex literals.
 - ~~Status-row widening~~ (sprint-002 S5) — resolved 2026-12-11 (sprint-004
   S5 + the S11 line-4 fix): stacked rows, hint wrapped at an 18em cap
-  (architecture A10), popup width delta 0 px; real-session one-look folded to
-  M5.
+  (architecture A10), popup width delta 0 px; the real-session one-look closed
+  2026-12-11 (sprint-005 S9 line 1, human-confirmed).
 - Entitlement state (sprint-002 risk 3): the 403 `EntitlementError` path is
   verified via the research-body fixture + the `_renderError` seam only — a
   live 403 is unreachable on the dev machine (CF 1010 masks non-Go keys).
@@ -294,15 +382,30 @@ checklist in the sprint file fully ticked; published or ready to publish.
 - Process note (S2 self-conflict, closed): the plan's verbatim
   `grep -n 'async disable'` check self-matches the mandated comment — the
   comment-aware grep is the standard check; `sprint-planner` to reword the
-  plan snippet next cycle.
-- Plan-generation defect (sprint-004 S1 note 1, open): the sprint-004 plan
+  plan snippet next cycle. Second plan-snippet defect (sprint-005 S1 D2): a
+  `grep -L … && echo FAIL || echo OK` header check has **inverted exit
+  semantics on GNU grep ≥ 3.12** (`-L` exits 0 when some file matched) —
+  future plans count matches (`grep -l … | wc -l`) instead.
+- Plan-generation defect (sprint-004 S1 note 1, ~~open~~): the sprint-004 plan
   arrived with its acceptance boxes **pre-ticked** while the status said
-  "planned", so evidence had to justify already-ticked boxes.
-  `sprint-planner` to fix plan generation — a checkbox must mean "verified".
-- Open (sprint-004 S11 line-4 work): the extension was found
+  "planned", so evidence had to justify already-ticked boxes. — resolved
+  2026-12-11 by convention: sprint-005 arrived with every box unchecked and
+  the rule "a tick means verified with evidence" (sprint-005 Context/risk 10);
+  the discipline held through execution.
+- ~~Open (sprint-004 S11 line-4 work): the extension was found
   **runtime-disabled while settings showed enabled** (`GetExtensionErrors`
   empty) during the line-4 run and was re-enabled via `reload.sh`; cause
-  unknown. M5 investigation note — no silent fix without a repro.
+  unknown.~~ — resolved 2026-12-11 (sprint-005 S3): **cause identified —
+  environment quirk, lock-screen/screen-shield interplay (GNOME 48+)**, by
+  design (extensions without `session-modes: unlock-dialog` are suspended
+  while the shield is up and re-enabled on wake). Code-proven on the installed
+  51.2 gresource (`screenShield.js` pushes `unlock-dialog`; `extensionSystem`
+  re-syncs), 9 journal recurrences across two boots, the `loading default
+  theme (Adwaita)` discriminator; no `JS ERROR`, no settings write. Not a
+  defect — documented in README Troubleshooting and confirmed live by S9's
+  lock/unlock cycle (auto re-enable, no manual step). Residual nuance:
+  `State: INACTIVE` while shielded is code-derived, not live-captured
+  (sprint-005 D-S9-5).
 - X11 + GNOME 45–47 stay audit-verified / live-unverified (sprint-004
   S10/S11 line 11: X11 sessions were removed in GNOME 50 and no 45–47
   install exists here) — M5 field reports from those environments are the
@@ -312,4 +415,7 @@ checklist in the sprint file fully ticked; published or ready to publish.
   cannot precede the objective legs") worked; keep that ordering discipline
   in future plans.
 - EGO "not AI-generated" policy: keep code minimal and review every line
-  before submission.
+  before submission. The S6 AI-justification note + the 31-row checklist are
+  ready (sprint-005 S6/S8 §D); the disclosure channel is the README "AI
+  assistance" subsection (post-publish item 4, R-S8-3) because the EGO review
+  comment box is reviewer-only.

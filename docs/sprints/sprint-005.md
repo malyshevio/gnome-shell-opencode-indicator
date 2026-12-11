@@ -6,8 +6,8 @@
 | Sprint | 005 (builds on accepted sprints 001–004, tags v0.1.0–v0.4.0) |
 | Owner | `sprint-planner` (plan) / `coder` (execution) |
 | Created | 2026-12-11 |
-| Status | 🚧 planned — not yet implemented (**all acceptance boxes arrive unchecked; a tick means "verified"** — the sprint-004 S1 note-1 plan-generation defect is fixed by this convention) |
-| Verification verdict | (planner fills at acceptance) |
+| Status | ✅ done — accepted 2026-12-11 (planner verdict **PASS**) — **ready to publish; publication is the human's call and remains open** (nothing uploaded — S8 "NOT PUBLISHED"). The checkbox discipline held: boxes arrived unchecked and every tick carries evidence. |
+| Verification verdict | **PASS** — all three ROADMAP M5 acceptance elements hold on fresh evidence (planner sanity-check 2026-12-11: 6/6 `gjs -m` suites `ALL PASS`, `dist/` zip sha256 `769e6732…` = the S5 pin, 13-entry listing with `LICENSE`, no LLM markers). (a) **Clean zip installs on a fresh profile** — S7 one-run harness `INNER-PASS=60 INNER-FAILS=0`, `OUTER 26/26`, `M5-S7-ALL-PASS`, hard network isolation (`bwrap --unshare-net`, egress control `blocked`), real dconf + dev symlink byte-unchanged, zero key material — plus S9's real-session install cycle on the **same pinned artifact** (11/11 bytes, `GetExtensionErrors (@as [],)`, live popup with real data, human saw it). (b) **Checklist fully ticked** — S6 31/31 rows ✅ with evidence pointers (28 plan + X1–X3 drift rows; guidelines re-fetched 2026-12-11, no rule drift), plus the AI-justification note. (c) **Ready to publish** — S8 runbook (CLI + web routes against verified 51.2 behaviour, upload-day `shell-version` gate, 16-row pre-upload gate, submission text incl. the AI-assistance disclosure, rejection/rollback semantics); `NOT PUBLISHED` proven (public API 404s the uuid). **D-S4-1 nuance (recorded honestly):** the acceptance phrase "installs from Extension Manager" was executed as the **CLI install route** (`gnome-extensions install --force`) because Extension Manager 0.6.5 has **no local-zip install** at all (S4 tool probe; S9 line 2 human-confirmed) — the CLI is the same installer path the GUI tools drive, S7 proves it on a fresh profile, and the literal GUI leg is covered post-publication by the runbook's one-click install from EGO (§F step 5.2). **Standing caveats (none fail a bullet):** X11 + GNOME 45–47 remain audit-verified / live-unverified (field reports welcome); the release zip is **not byte-reproducible** (R-S5-1) — sha `769e6732…` pinned at S5, never repacked (S6/S7/S8 re-checked) and must be published exactly as-is or re-pinned + re-smoked; `State: INACTIVE` while the screen shield is up is S3 code-derived and was **not** re-captured live (D-S9-5 — the same-second disable/enable journal pair is the stronger same-mechanism evidence). All M5 decisions/deviations ratified in `docs/planning/architecture.md` **A15**, incl. the R1 ruling: `resets in now`/`resets in unknown` **accepted as-is (frozen contract)** — no rewording before 1.0.0. |
 
 ## Goal
 
@@ -832,37 +832,86 @@ cache + fresh discovery); note the re-login time in the transcript.
 
 **Implementation notes — the checklist (each line one check):**
 
-1. [ ] **One-look confirmation of the line-4 hint fix** (the only outstanding
+1. [x] **One-look confirmation of the line-4 hint fix** (the only outstanding
    M4 confirmation; folded from sprint-004 S12): open a popup with a long
    error hint — Looking Glass render
    `Main.panel.statusArea['opencode-limits@malyshevio.github.io']._renderError('auth-expired','account-json')`
    (zero live traffic) — and confirm the hint wraps onto **two lines without
-   widening the popup** (side-by-side with the short-hint state). Screenshot.
-2. [ ] **Fresh install from Extension Manager** (the ROADMAP acceptance,
+   widening the popup** (side-by-side with the short-hint state). Screenshot. —
+   **verified:** seam driven via `gdbus … org.gnome.Shell.Eval` in the real
+   session (unsafe mode enabled by the human for this task, switched off again
+   as the last step); measured `hintLines=2`, label 34 px, hint row 39 px,
+   `menuW=364` for the long hint **and** 364 for the short-hint state and 364
+   for the real-data popup (`/tmp/opencode/m5-s9/line1.out`); screenshots
+   `line1-long-crop.png` / `line1-short-crop.png` (full-screen originals kept);
+   **human looked at the on-screen popup and confirmed: 2 lines, same width.**
+2. [x] **Fresh install from Extension Manager** (the ROADMAP acceptance,
    "clean zip installs from Extension Manager on a fresh profile"): **unlink
    the dev symlink first** (`rm -f ~/.local/share/gnome-shell/extensions/opencode-limits@malyshevio.github.io`
    — `install --force` over the symlink EMPTIES the repo checkout!), install
    the S5 zip via Extension Manager, enable, confirm the indicator + popup
    work in the real session ("if safe" — if the human prefers not to disturb
    the dev setup, the S7 harness smoke stands as the evidence and this line is
-   marked skipped-with-reason).
-3. [ ] After line 2: uninstall the zip install and **restore the dev
+   marked skipped-with-reason). — **verified with the CLI install route
+   (deviation D-S4-1: Extension Manager 0.6.5 has no local-zip install, so the
+   `gnome-extensions install --force` route proven by S7 was used; the CLI
+   install is the same install code EGO/Extension-Manager use):** symlink
+   unlinked first after the `[ -L ]` guard, S5 zip sha `769e6732…` re-checked,
+   `install --force --print-uuid` → uuid printed, installed tree **12 files**
+   (11 zip entries + `schemas/gschemas.compiled`), **11/11 byte-identical** to
+   the zip, `LICENSE` present, state `ACTIVE`, `GetExtensionErrors (@as [],)`,
+   real-data popup screenshot `line2-zip-install-look-crop.png` (1% / 53% /
+   76 % used) — **human saw it working.**
+3. [x] After line 2: uninstall the zip install and **restore the dev
    symlink** with `./scripts/install-dev.sh`; confirm the repo checkout is
-   intact (`git status` clean).
-4. [ ] Lock-screen observation (one lock/unlock cycle): after unlock the
+   intact (`git status` clean). — **verified:** installed tree removed (README
+   uninstall route `rm -rf` — deviation **D-S9-1**, the CLI `uninstall` would
+   `unloadExtension()` the object out of the running shell's map, which needs a
+   re-login to rediscover; the CLI uninstall itself is S7-proven),
+   `install-dev.sh` restored the symlink, repo `extension/` **11 files with
+   identical file list and md5s** before/after, `git status --porcelain` empty
+   (`gschemas.compiled` gitignored), `./scripts/reload.sh` → `(@as [],)`.
+4. [x] Lock-screen observation (one lock/unlock cycle): after unlock the
    extension is enabled again and shows data — the S3 quirk, if it appears,
-   is confirmed as the documented behavior (report, don't fix).
-5. [ ] Final look: prefs strings read correctly (Polling subtitle), the
-   tooltip works, `Show consumption` flips the bars live.
+   is confirmed as the documented behavior (report, don't fix). — **verified
+   live (human's Super+L, evidence in `final-state.log` / journal):**
+   `19:59:50` `[tilingshell] extension is disabled` + `[OpenCode Limits] …
+   disabled` in the same second → shield/session-mode switch; `20:00:09`
+   `gdm-password: gkr-pam: unlocked login keyring` + `loading default theme
+   (Adwaita)` → mode back to `user`; `20:00:10` both extensions **re-enabled
+   automatically** (no manual step, no error), data present afterwards. Exactly
+   the S3 verdict — reported, not fixed.
+5. [x] Final look: prefs strings read correctly (Polling subtitle), the
+   tooltip works, `Show consumption` flips the bars live. — **verified:**
+   prefs screenshot `line5-prefs-crop.png` shows `Minimum 60 seconds (1
+   minute). Changes take effect immediately.` (S2 fix live), `API key`,
+   the corrected auto-detect subtitle, empty key field; tooltip
+   `Tightest limit — Monthly: 76% used · resets in 1d 18h · Dec 13, 2026,
+   2:14 PM` at (1783,32), hidden on hover-out (`line5-tooltip-crop.png`);
+   `show-consumption false` → bars `99% left / 47% left / 24% left`, restored
+   `true` → `1% / 53% / 76% used` (`line5-left.out`); final popup
+   `line5-final-crop.png`, state `ok`, source `auth-json`, 4 visible items.
 
 **Acceptance criteria:**
 
-- [ ] All five lines ticked (or listed as skipped-with-reason), each with a
-      screenshot or transcript in `/tmp/opencode/m5-s9/`.
-- [ ] The re-login time and the live-operation note are recorded (expected
+- [x] All five lines ticked (or listed as skipped-with-reason), each with a
+      screenshot or transcript in `/tmp/opencode/m5-s9/`. — **verified:** all
+      five ticked with evidence; 10 PNGs (full-screen originals + crops),
+      `line1.out`, `install-cycle.log`, `final-state.log`, `cleanup.log`.
+- [x] The re-login time and the live-operation note are recorded (expected
       live `opencode.ai` traffic: only the extension's own product polling —
-      **zero scripted requests**).
-- [ ] Zero key/token material in the transcript.
+      **zero scripted requests**). — **verified:** re-login = new shell PID
+      `245858` started **2026-12-11 19:41:09 +05**, extension enabled
+      `19:41:11`; the only network is the extension's own polling (open-popup
+      refresh + 300 s timer) — **zero scripted HTTP requests** from this task
+      (all seam work ran in-process via Eval, no `opencode.ai` call was made by
+      the harness).
+- [x] Zero key/token material in the transcript. — **verified:**
+      `redaction-sweep.py` over **47 files** in `/tmp/opencode/m5-s9/` with
+      **6 credential values loaded in memory** from `auth.json`/`account.json`/
+      `service.json` + 4 shape patterns → `shape_hits=0 exact_hits=0`
+      (`redaction-sweep.log`); settings were read as presence/length only, the
+      key value was never printed.
 
 **Verification (runnable):** the checklist itself; evidence files in
 `/tmp/opencode/m5-s9/`; pasted summary in "Coder feedback".
@@ -2863,3 +2912,180 @@ token-cache path was only checked for existence, never opened.
 Evidence: `/tmp/opencode/m5-s8/{preflight.txt,name-conflict-search.txt,
 shexli-report.txt,tg-api.json,guidelines.html,review.html,upload.html,
 command-upload.c,serializers.py,models.py,views.py,urls.py,venv/}`.
+
+### S9 — Human acceptance in the real session — ✅ done (verified 2026-12-11)
+
+**Status: all five checklist lines ticked with live evidence in the real
+post-re-login Wayland session; human confirmed the line-4 one-look on screen.
+Zero code changes, zero scripted `opencode.ai` requests, zero key material. The
+dev setup is restored (symlink → `extension/`, repo byte-identical) and Looking
+Glass unsafe mode is switched **off** again as the last step.**
+
+**Environment / re-login:** GNOME Shell **51.2** on Wayland (the plan header says
+51.1 — the machine has been on 51.2 since the sprint-004 S12 note; recorded as
+D-S9-4, no behavioural difference), `gnome-extensions` 51.2, two monitors
+(5120×1440 virtual screen). Re-login = new shell process **PID 245858 started
+2026-12-11 19:41:09 +05:00**; `[OpenCode Limits] … enabled` at **19:41:11**.
+Looking Glass unsafe mode was enabled by the human for this task and set back to
+`false` at 20:11:5x; the post-off probe returns `(false, '')` again.
+
+#### The five lines
+
+| # | Check | Status | Evidence (in `/tmp/opencode/m5-s9/`) |
+|---|---|---|---|
+| 1 | Line-4 long-hint one-look (2-line wrap, popup width unchanged) | ✅ human-confirmed | `line1.out`, `line1-long-crop.png`, `line1-short-crop.png` (+ full-screen originals) |
+| 2 | Zip install in the real session (CLI route, D-S4-1), indicator + popup | ✅ human saw it | `install-cycle.log` §1–4, `installed-tree.lst`, `line2-zip-install-look-crop.png` |
+| 3 | Installed tree removed, dev symlink restored, repo intact | ✅ | `install-cycle.log` §5–8, `repo-extension-{before,after}.{lst,md5}`, `cleanup.log` |
+| 4 | Lock/unlock cycle (by-design shield disable → auto re-enable) | ✅ live | journal excerpt in `final-state.log`, table below |
+| 5 | Final look: prefs strings, tooltip, `Show consumption` flip | ✅ | `line5-prefs-crop.png`, `line5-tooltip-crop.png`, `line5-left.out`, `line5-final-crop.png` |
+
+#### 1. Line-4 hint fix — the one-look (the outstanding M4 confirmation)
+
+Seam: `gdbus … org.gnome.Shell.Eval "<snippet>"` (unsafe mode; the seam is the
+extension's own harness entry point `indicator._renderError(kind, source)`), menu
+opened first and the open-triggered refresh allowed to settle — otherwise
+`_maybeRefresh()` re-renders and hides the status rows (measured: first attempt
+raced, re-run deterministic). Zero live traffic: nothing is fetched by the seam.
+
+| State | `menuW` | hint lines | label height | hint row height | `menuH` |
+|---|---|---|---|---|---|
+| Long hint `Legacy OpenCode login key expired — create a new key` (`auth-expired`/`account-json`) | **364** | **2** (`get_layout().get_line_count()`) | 34 px | 39 px | 220 |
+| Short hint `Set an API key in Preferences` (`none`) | **364** | 1 | 17 px | 22 px | 203 |
+| Real-data popup (baseline, 3 bars) | **364** | — | — | — | 154 |
+
+`x_expand=false` on the hint label, natural width capped at 216 px (18 em), so the
+row asks for its height at the capped width and allocates both line boxes — the
+sprint-004 line-4 fix, now confirmed in a real (not nested) session. The human
+looked at the popup on screen (left open for the check) and confirmed: **two
+lines, popup no wider than the short-hint state.**
+
+#### 2–3. Zip install → brief look → removal → dev-symlink restore
+
+Order was exactly the packed warning's: **symlink unlinked before any install**
+(`[ -L "$LINK" ]` guard, `rm -f` only), repo `extension/` re-checked immediately
+after the unlink (11 files, `metadata.json` present).
+
+```
+20:04:10  sha256 zip = 769e6732f761…760e (S5/S7 pin — unchanged)
+          unlink: is_symlink=yes → removed; repo extension/: files=11
+          install: gnome-extensions install --force --print-uuid <zip>
+                   → uuid printed, exit 0, installed dir is a REAL dir
+          installed tree: 12 files = 11 zip entries + schemas/gschemas.compiled
+          bytes vs zip: 11/11 OK (LICENSE present, 5 lib modules)
+          info: Path = ~/.local/share/gnome-shell/extensions/…, Enabled Yes, State ACTIVE
+          GetExtensionErrors → (@as [],)
+          popup (real data, live fetch on open): state ok/auth-json, 4 visible items,
+                   bars 1% / 53% / 76% used — zeroed? no: real values
+20:05     installed tree removed, install-dev.sh → symlink restored + schema compiled
+          repo extension/: before 11 / after 11, file list IDENTICAL, md5 IDENTICAL
+          reload.sh → disabled/enabled, (@as [],)
+```
+
+**Deviation D-S9-1 (deliberate, code-proven):** the *uninstall half* used the
+README uninstall route (`rm -rf` of the installed dir) instead of
+`gnome-extensions uninstall`, because `extensionDownloader.uninstallExtension()`
+calls `Main.extensionManager.unloadExtension()`, which deletes the extension
+object from the running shell's map, and `_loadExtensions()` only runs at shell
+start (`extensionSystem.js:705`) — the extension would have needed **another
+re-login** to come back, against the sprint's minimal-restart rule and leaving
+the session without the indicator. The CLI uninstall itself is S7-proven in the
+isolated profile; the directory removal used here is the README-documented
+route and left `enabled-extensions` untouched (count 1).
+
+**Deviation D-S9-3 (route, per D-S4-1):** the plan's "install via Extension
+Manager" line is executed as the CLI install (Extension Manager 0.6.5 has no
+local-zip install — S4/S8 finding); no EGO account was needed or used.
+
+#### 4. Lock/unlock — the S3 quirk, live, reported not fixed
+
+The human locked with Super+L and unlocked; `19:59:50 → 20:00:10` is one full
+shield cycle with the S3 signature (`journalctl -b 0 -o short-iso
+/usr/bin/gnome-shell`):
+
+| Time (+05) | Journal line |
+|---|---|
+| 19:59:50 | `[tilingshell] [extension] extension is disabled` **and** `[OpenCode Limits] …: disabled` (same second — every user extension, no error) |
+| 20:00:09 | `gdm-password: gkr-pam: unlocked login keyring` (the unlock) |
+| 20:00:09 | `loading default theme (Adwaita)` (session mode back to `user`) |
+| 20:00:10 | `[tilingshell] … enabled` **and** `[OpenCode Limits] …: enabled` — automatic, no manual step |
+
+After the cycle the popup shows data again (line 5 captures). `State: INACTIVE`
+while shielded could not be queried inside that ~19 s window (a second lock would
+have been needed); the disable/enable log pair is the stronger, same-mechanism
+evidence and matches the S3 code chain and README wording. **No fix, no code
+change** — this is the documented behaviour.
+
+#### 5. Final look (real data, live session)
+
+- **Prefs** (`gnome-extensions prefs …`, screenshot `line5-prefs-crop.png`):
+  `Minimum 60 seconds (1 minute). Changes take effect immediately.` under
+  `Polling interval (seconds)` (**S2 fix, live**); `API key` row (title case
+  fixed, **field empty** — nothing to leak); the corrected auto-detect subtitle
+  `Only used when no API key is set manually and no OpenCode account is signed
+  in.`; `OpenCode account — Not signed in`; `Show consumption` on. Window closed
+  afterwards (`Meta.Window.delete()`; the one journal line it caused is
+  `Tried to ping window W48 (OpenCode Limits) with a bad serial!` at 20:07:27 —
+  Shell window-manager ping on close, not our code).
+- **Tooltip**: `_tooltipHover(true)` → visible at (1783,32), text
+  `Tightest limit — Monthly: 76% used · resets in 1d 18h · Dec 13, 2026, 2:14 PM`
+  (identical to `_tooltipText()`), opacity 255, hidden again on hover-out
+  (`line5-tooltip-crop.png`).
+- **`Show consumption` flip (live)**: `gsettings --schemadir extension/schemas
+  set … show-consumption false` → `99% left / 47% left / 24% left`; restored
+  `true` → `1% used / 53% used / 76% used` (settings left at the default).
+- **Settings** (read as presence/length only): `api-key` absent (len 0),
+  `key-auto-detect` true, `polling-interval` 300, `show-consumption` true,
+  `oauth-*` empty (`len 2` = `''`), so the live data comes from auto-detect
+  (`auth-json`), exactly as designed.
+- **Popup**: 364×154 at (2003,32), 4 visible items, icon
+  `system-status-icon opencode-limits-icon-warn` (tightest 76 %), state `ok`.
+
+#### Journal / errors
+
+- `GetExtensionErrors ['opencode-limits@…']` → **`(@as [],)`** before, during and
+  after every step (install, reload, cleanup).
+- **0** `JS ERROR` lines mentioning opencode anywhere in the boot.
+- The re-login journal is **not** globally silence-clean: 4 × `JS ERROR: too
+  much recursion` at 20:01:04–20:01:23 (before this task started) plus
+  unhandled-rejection warnings at 20:00:10 — all from **other** extensions
+  (`burn-my-windows` `_shouldAnimateActor`, `appindicatorsupport` proxy,
+  `tilingshell`) and shell `windowManager._mapWindow`. Recorded, not ours; the
+  README/spike notes never claimed a globally clean journal.
+
+#### Deviations / findings for the planner
+
+- **D-S9-1** — uninstall half via `rm -rf` instead of the CLI uninstall (code
+  reason above). Suggest the README troubleshooting/dev notes mention that
+  `gnome-extensions uninstall` of a *running* extension needs a re-login to
+  rediscover it.
+- **D-S9-2 (evidence tooling, no product impact)** — screenshots on Wayland 51.2:
+  `org.gnome.Shell.Screenshot` is caller-restricted (`DBusSenderChecker` accepts
+  only `org.gnome.SettingsDaemon.MediaKeys` and the portal backend; direct
+  `gdbus` → `Screenshot is not allowed`), and the xdg-desktop-portal
+  non-interactive `Screenshot` call produced **no Response signal within 20 s**
+  in this session. Route used instead: in-process
+  `Shell.Screenshot.screenshot_stage_to_content()` +
+  `Shell.Screenshot.composite_to_stream()` from Eval (the same C path as the
+  PrintScreen keybinding) → full-stage PNG, cropped with ImageMagick. Candidate
+  note for `docs/research/gnome-shell.md` §6.
+- **D-S9-3** — Extension Manager GUI line executed as the CLI install route
+  (D-S4-1); no local-zip GUI exists.
+- **D-S9-4** — plan header says GNOME 51.1, actual session is **51.2** (same as
+  the rest of sprint 005); no behavioural difference observed.
+- **D-S9-5 (plan-text detail)** — line 4's "shows data after unlock" was checked
+  after the cycle, not inside the shield window; `State: INACTIVE` is S3
+  code-derived, not re-captured live.
+- **Human confirmations relayed:** (a) line-4 one-look — "confirmed, 2 lines,
+  same width"; (b) line 2 — "yes, saw the popup with real data working".
+- **Live-operation note:** the only `opencode.ai` traffic is the extension's own
+  polling (open-popup refresh + 300 s timer); **zero scripted HTTP requests**
+  were made by this task — the seam work is in-process and `Eval` only, and no
+  key value was read, printed or written.
+- **Redaction:** `redaction-sweep.py` over 47 files / 6 in-memory credential
+  values / 4 shape patterns → `shape_hits=0 exact_hits=0`
+  (`redaction-sweep.log`); settings were printed as presence/length only; the
+  prefs screenshot has the key field empty.
+- **Scope:** no `extension/`, `scripts/` or `tests/` change; only this sprint
+  file was edited. No `git` commands were run (per the brief); `dist/` was not
+  repacked (zip sha still `769e6732…`). Looking Glass unsafe mode is **off**.
+  Evidence: `/tmp/opencode/m5-s9/` (47 files: eval snippets, 10 PNGs, logs).

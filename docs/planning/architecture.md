@@ -245,12 +245,84 @@ accepted as shipped (most are one-line alternatives if ever preferred):
   no-git convention. Accepted: read-only, no state change, disclosed in
   writing. The no-git rule stands for verification runs; disclose rather than
   conceal if ever needed again.
-5. **`dconf watch`/`dconf trace` is NOT a valid write-order instrument**
-   (sprint-004 S7, 2026-12-11): dconf batches fast writes and emits
-   notifications in the daemon's own order — a three-key token write arrived
-   reordered (both persist and wipe). The db order is the writer's, but a
-   watcher cannot see it. Assert **set equality** with `dconf watch` at most;
-   write-order contracts (e.g. "access token lands last") must be proven with
-   a `Gio.Settings` API-level recording shim (the S7 method) or the mock
-   suite. A first S7 harness attempt asserting dconf order failed on exactly
-   this and was replaced by the shim.
+
+## A15 — M5 release-readiness decisions record (ratified 2026-12-11)
+
+Catch-all for the M5 (sprint-005) decisions/deviations flagged in feedback;
+each is accepted as shipped or recorded as a standing rule. Sprint evidence:
+`docs/sprints/sprint-005.md` S1–S9.
+
+- **License/SPDX shape (S1 D1/D2, human decisions recorded):** the repo-root
+  `LICENSE` is the full GPL-3 text (canonical gnu.org bytes — 674 lines,
+  sha256 `3972dc97…`); "or-later" is expressed by 2-line SPDX headers
+  (`Copyright (C) 2026 Ilya Malyshev` + `SPDX-License-Identifier:
+  GPL-3.0-or-later`) on 9 files — 7 JS, the CSS block-comment, and the schema
+  XML **on line 2** (D1: in XML the declaration must be the first thing in the
+  document, so the plan's "top of file" is physically impossible; verified
+  `glib-compile-schemas --strict` + `xmllint`). `metadata.json` is skipped (no
+  comment syntax); `scripts/`/`tests/` are covered by the repo `LICENSE` only
+  (minimal diff). Copyright holder human-confirmed (S8 §0). D2 is a plan
+  defect, not a code deviation: the plan's `grep -L` header check has **inverted
+  exit semantics on GNU grep ≥ 3.12** — future plans use
+  `test "$(grep -l … | wc -l)" -eq N`.
+- **pack.sh LICENSE route C + silent-miss guard (S5, incl. C4):** ship the
+  license via `--extra-source=../LICENSE` (relative to the **source dir**;
+  51.2-verified) — no tree churn, no second drifting copy. The packer
+  **silently ignores** a nonexistent `--extra-source` (probe C4: exit 0, no
+  warning, no entry), so the guards are structural: missing repo `LICENSE` or
+  a stray `extension/LICENSE` hard-fail (N1/N3), `LICENSE` sits in the audit
+  `REQUIRED` set and whitelist (N2), and the shipped license is byte-compared
+  to the repo file (N4). **Release-artifact discipline (R-S5-1):** the zip is
+  **not byte-reproducible** (packer stamps the `schemas/` dir-entry mtime;
+  entry order varies between runs) — publish **exactly** the pinned artifact
+  (sha `769e6732…`, the one S7 smoke-tested) or re-pin + re-smoke; cross-check
+  with sorted per-entry sha256 manifests, never zip bytes. R-S5-2: the `..`
+  and silent-miss behaviours are 51.2-verified only (45–48 unverified) — they
+  affect the maintainer's pack run, not the shipped zip.
+- **EGO checklist / AI-note approach (S6 D-S6-1, P4, F-S8-1, R-S8-3):** the
+  review-guidelines checklist is **31 evidence-pointer rows** (28 plan rows +
+  X1–X3 current-guideline rows added at execution, no rule drift); D-S6-1 —
+  the plan's "- [x] row in a table" wording is impossible in markdown tables,
+  the tick lives in a Status column and a tick means "verified with a pointer".
+  The AI-justification note (≤ 15 lines) leans on the research/architecture/
+  sprint records plus the rejection-marker greps, and its durable channel is a
+  README "AI assistance" subsection (R-S8-3 — the EGO review comment box is
+  reviewer-only). `shexli` EGO-M-004 ("future shell-version") is a
+  stale-cutoff false positive (analyzer hardcodes `major > 50`; 51 is stable) —
+  **kept as an optional reviewer note**, `metadata.json` unchanged (F-S8-1).
+  Name kept per the human decision; P4 (nominative "OpenCode" use) stays a
+  flagged reviewer-judgment risk with the Token Grill precedent.
+- **R1 ruling — `resets in ${formatCountdown(…)}` accepted as-is, frozen
+  contract.** The edge compositions `resets in now` / `resets in unknown`
+  (reset instant / missing `resetsAt`) read awkwardly, but the countdown tokens
+  and the tooltip string are byte-asserted contracts and both states are
+  one-poll-tick edges; rewording at the release boundary would invalidate the
+  pinned zip and the S7/S9 install evidence for a cosmetic edge case. Closed
+  for 1.0.0. If ever revisited, the shape is S2's option (b) — special-case the
+  composition ("resetting now" / "reset time unknown") with the two test
+  expectations updated — via a normal post-1.0 plan, never silently.
+- **S7 harness-shape deviations (D-S7-1…6, ratified as shipped):** whole-HOME
+  isolation (the shared-HOME `install` quirk — now research §6/§7),
+  fresh-profile `enabled-extensions` growing distro defaults (A9 rule 3 — the
+  assertion is uuid-absent→present-once, the isolation proof is the real-dconf
+  byte compare), belt-and-braces `key-auto-detect=false` in the isolated
+  profile, `null` tooltip id treated as `GONE` in headless probes, sorted
+  manifest comparison (entry order varies), and the explicit before/after byte
+  compare instead of an EXIT-trap restore (nothing changed ⇒ nothing to
+  restore; same A9 profile-file form). R-S7-2 (harness recipe): hard
+  zero-network = `bwrap --dev-bind / / --unshare-net -- dbus-run-session -- …`
+  with the private bus **inside** the namespace; use `/proc/net/dev|route`, not
+  `/sys/class/net` (bind-mounted sysfs).
+- **S8/S9 route corrections (D-S8-1/2, D-S4-1/D-S9-3, D-S9-1/2/5):** the
+  publish runbook is written against the verified 51.2 CLI (username/password
+  on stdin, **no success output** — exit 0/HTTP 201) and the fact that EGO
+  does **not** validate `shell-version` claims (our own upload-day gate is the
+  only guard). "Installs from Extension Manager" was executed as the CLI
+  install route — Extension Manager 0.6.5 has **no local-zip install** at all;
+  the literal GUI leg is the post-publication one-click install from EGO. The
+  in-session uninstall half deliberately used `rm -rf` (D-S9-1: CLI
+  `uninstall` of a running extension needs a re-login to rediscover — research
+  §7). `State: INACTIVE` while shielded stays **code-derived, not
+  live-captured** (D-S9-5); the README clause was softened accordingly
+  (D-S4-2) and `--schemadir` documented because bare `gsettings` cannot see
+  extension schemas (D-S4-3).
