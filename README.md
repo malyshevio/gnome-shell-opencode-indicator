@@ -460,8 +460,8 @@ Copyright (C) 2026 Ilya Malyshev.
 
 ## Notes
 
-- **UUID/name** (`opencode-limits@malyshevio.github.io`, "OpenCode Limits")
-  are provisional until publication.
+- **Published** on [extensions.gnome.org](https://extensions.gnome.org/extension/12256/opencode-limits/)
+  as "OpenCode Limits" (`opencode-limits@malyshevio.github.io`).
 - **Compatibility:** live-tested on GNOME Shell 51 (Wayland). GNOME Shell
   45–47 and X11 are compatibility-audited against the APIs but not
   live-verified — field reports are welcome.
