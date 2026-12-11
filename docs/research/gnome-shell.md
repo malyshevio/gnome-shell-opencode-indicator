@@ -41,7 +41,7 @@ versions; UUID = `name@personal-namespace`, no `gnome.org` namespace):
 | 45 | ESM mandatory; `Extension`/`ExtensionPreferences` classes; `this.getSettings()` | baseline |
 | 48 | St `vertical` deprecated → `orientation: Clutter.Orientation.*`; `getLogger()` | use `orientation` (but see 51 note) |
 | 49 | `--nested` removed → `--devkit` (compile-time optional, `#ifdef HAVE_DEVKIT`); `Meta.Rectangle`→`Mtk`; ClickAction→gestures; `gnome-extensions upload` | dev loop |
-| 50 | X11 sessions removed (no `Alt+F2 r` restart); `GLib.timeout_add_once()` | dev loop |
+| 50 | X11 sessions removed (no `Alt+F2 r` restart); `GLib.timeout_add_once()` — a **gjs introspection** floor, see the note below | dev loop |
 | 51 | St `vertical` **removed**; `disable()` async throws; `PopupMenu.open()/close()` take params object (`menu.close({animate:false})`); `St.ButtonMask` renames | code style |
 
 Upgrade guides: [48](https://gjs.guide/extensions/upgrading/gnome-shell-48.html),
@@ -56,6 +56,19 @@ Upgrade guides: [48](https://gjs.guide/extensions/upgrading/gnome-shell-48.html)
   vertical box is unavoidable, gate on shell version or set it via CSS.
 - `menu.close()` with no arguments is the portable call across 45–51.
 - Anything newer than 45 gets a version gate (`Config.PACKAGE_VERSION`).
+- **Check the *gjs* floor for GLib APIs, not the GLib version annotation**
+  (sprint-004 S10, 2026-12-11): `GLib.timeout_add_once()` is a
+  **gjs 1.88+ / GNOME 50+** API even though the C `g_timeout_add_once()`
+  exists since GLib 2.74 — the C function is `introspectable="0"` in the GIR
+  and gjs only gained the override in 1.88.0 (`NEWS`: *"`GLib.idle_add_once()`,
+  `GLib.timeout_add_once()`, and `GLib.timeout_add_seconds_once()` are now
+  introspectable"*; the override is absent from
+  `modules/core/overrides/GLib.js` in gjs 1.76.2–1.86.0 and the GLib typelib
+  has no such symbol). On GNOME 45–49 an unguarded call throws
+  `TypeError: GLib.timeout_add_once is not a function`. Use
+  `GLib.timeout_add(...)` + `return GLib.SOURCE_REMOVE` — the exact pattern
+  GNOME Shell 45's own `js/ui/screenshot.js` Tooltip uses. A "GLib ≥ 2.74"
+  argument is **not** sufficient (S4 note 2 got this wrong and S10 fixed it).
 
 ## 3. Panel indicator + popup with progress bars
 
@@ -72,6 +85,22 @@ Two verified ways to draw bars (reference: `ArcaEge/day-progress` on EGO):
   width is `fraction * widthEm + 'em'`. Theme-friendly, no cairo.
 - **B — `St.DrawingArea` + cairo** (`vfunc_repaint`, `queue_repaint()`):
   for rings/arcs. **Must call `cr.$dispose()`** or the shell leaks/crashes.
+
+**Pango layout trap: `x_expand` defeats `max-width` wrapping** (sprint-004
+S5/S11, verified 51.2, 2026-12-11). In a horizontal `St.BoxLayout` menu row a
+horizontally expanding child is asked for its preferred **height** at the
+*expanded* row width. A `max-width`-capped, `line_wrap`-enabled `St.Label`
+created with `x_expand: true` therefore gets a **one-line** height request (the
+text fits at the expanded width), and Pango with `ellipsize: END` then
+truncates what does not fit at the capped render width — a 52-char hint showed
+`…` instead of wrapping. Fix: create the label **without** `x_expand` so the
+height request happens at its capped natural width; the row then allocates one
+line box per wrapped line (measured with an 18em/216 px cap: `x_expand: true`
+→ `216 × 17`, `is_ellipsized() = true`; dropped → `216 × 34` = 2 line boxes,
+full text, popup width unchanged). `ellipsize: NONE` alone is **not** a fix
+(the extra lines are clipped at the one-line allocation) and a fixed
+`min-height` clips longer hints. Same trap class as sprint-001 findings A/B
+(row layout allocates; CSS `height`/`max-width` only constrain).
 
 Real-world references: Vitals (`corecoding/Vitals`, shell 45–51, async
 polling), `JamieDF/system-tray-monitor` (bars/rings in dropdown popup).
@@ -250,8 +279,8 @@ a separate, still-valid path (**unverified live**); `gnome-shell-test-tool
 --devkit` is dead on the dev machine (it forwards to the rejected `--devkit`
 flag). The smoke-test pattern is the headless harness in §6 item 1.
 
-**Harness hazards & Eval observability (verified sprint 002 / S8,
-2026-12-10):**
+**Harness hazards & Eval observability (verified sprint 002 S8 / sprint 004
+S7, S11, S12 — 2026-12-10…11):**
 
 - **Shared-dconf hazard:** a throwaway session's `gnome-extensions
   disable/enable` can write the **user's real** `org.gnome.shell
@@ -274,6 +303,38 @@ flag). The smoke-test pattern is the headless harness in §6 item 1.
   payload (a missing field reads as JSON `null` and mimics a product
   failure); exact-string compares through Python `json.dumps` need escaped
   forms (`\u2014`, `\u2013`), not literal glyphs.
+- **Eval JSON-encodes a returned string** (sprint-004 S12) — the concrete
+  shape of the double-encoding hazard for bulk payloads: a base64 result
+  arrives as a JSON string literal; strip the outer quotes before decoding.
+- **`DCONF_PROFILE=user-db:NAME` alone is NOT a valid profile form**
+  (sprint-004 S11/S12): dconf reports "unable to open named profile … using
+  the null configuration" and silently falls back. The working form is an
+  absolute **profile file** whose content is `user-db:NAME`, with
+  `XDG_CONFIG_HOME` redirected to a throwaway dir, **both exported outside
+  `dbus-run-session`** — a pre-existing session `dconf-service` otherwise
+  silently writes the real db (reproduced; those writes were lost without a
+  flush).
+- **One-shot writers flush with the *static* `Gio.Settings.sync()`** — there
+  is no per-instance `.sync()`. Without the flush a short-lived writer loses
+  writes (sprint-003 S7: string keys lost while the int64 landed; sprint-004
+  S12: `enabled-extensions`/`key-auto-detect` lost and the headless shell
+  booted the distro-default extension set).
+- **Extensions D-Bus object-path gotcha:** the interface
+  `org.gnome.Shell.Extensions` is exported at **`/org/gnome/Shell`**, not at
+  `/org/gnome/Shell/Extensions` (sprint-004 S12).
+- **`dconf watch` is not a valid write-order instrument** (sprint-004 S7):
+  dconf batches fast writes and emits notifications in the daemon's own
+  order — a three-key token write arrived reordered (both persist and wipe).
+  It can assert **set equality** only; write-order contracts need a
+  `Gio.Settings` API-level recording shim or the mock suite (architecture
+  A9 rule 5).
+- **Real-session screenshots** (sprint-004 S11): `org.gnome.Shell.Screenshot`
+  D-Bus is caller-restricted on 51 (AccessDenied for ordinary clients) and
+  `grim` is unsupported on this compositor; the XDG portal
+  (`org.freedesktop.portal.Screenshot`, non-interactive/silent) works without
+  unsafe mode. Screenshots are possible pre-unsafe-mode; panel/menu
+  interaction is not (needs `global.context.unsafe_mode = true` via Looking
+  Glass or `--unsafe-mode`).
 
 ## 7. Packaging & publishing
 
@@ -362,6 +423,13 @@ gnome-extensions enable <uuid>
     symlink via XDG data dirs only.
 18. gdbus renders an empty errors array as `(@as [],)`, not `([],)` — accept
     both in verification scripts.
+19. Check the **gjs** floor for GLib APIs, not the GLib version annotation —
+    `GLib.timeout_add_once` is GLib 2.74 but gjs 1.88+ (GNOME 50+); use
+    `timeout_add` + `SOURCE_REMOVE` (§2 note, sprint-004 S10).
+20. `DCONF_PROFILE` must point at a profile **file** (content
+    `user-db:NAME`); the env value `user-db:NAME` alone silently falls back
+    to the null configuration (§6, sprint-004 S12). One-shot writers flush
+    with the **static** `Gio.Settings.sync()`.
 
 ## 9. Unverified / open
 

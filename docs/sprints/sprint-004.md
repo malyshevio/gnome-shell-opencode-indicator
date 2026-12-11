@@ -6,8 +6,8 @@
 | Sprint | 004 (builds on accepted sprints 001–003, tags v0.1.0–v0.3.0) |
 | Owner | `sprint-planner` (plan) / `coder` (execution) |
 | Created | 2026-12-10 |
-| Status | 🚧 planned — not yet implemented |
-| Verification verdict | (planner fills after the coder run) |
+| Status | ☑ implemented — ✅ verified 2026-12-11 (planner verdict **PASS**) |
+| Verification verdict | **PASS** — every ROADMAP M4 acceptance item holds against the S12 evidence table (planner sanity-check 2026-12-11: 6/6 `gjs -m` suites `ALL PASS`, `node --check` OK, `glib-compile-schemas --strict` OK, signal inventory 7/7, hint label ships **without** `x_expand` (the line-4 fix is in the file), `makeGsettingsTokenStore` unified per A8, `timeout_add_once` survives only as its explanatory comment, `Retry-After` unread). Per item: (a) **six states** (acceptance) — S12 O9: live ok / expired key (real 401) / no key configured; seam rate-limited / entitlement / network error (live-unreachable, labeled per research risk 3) + S12's fresh-process `none` renders; (b) **user requirements** — U1 consumption default + live toggle (S2 harness: `6.5/7.5/9.5em` + `65/75/95% used` ↔ `3.5/2.5/0.5em` + `35/25/5% left`, UREQ delta 0; S11 line 1 live `0/51/75% used` ↔ `100/49/25% left`) and U2 thresholds ≥70/≥90 + always-red `rate-limited` (S2 boundary rows 69/70/89/90/100; S11 line 2 LG renders with live colour samples `#c88800`/`#c01c28`) — the `ok`/`limited` status classes kept their role; (c) **M4 originals** — O1 icon tightest (S3 + S11 live amber/red samples), O2 tooltip (S4 + S11 live verbatim `Tightest limit — Monthly: 75% used · resets in 2d 1h · Dec 13, 2026, 2:14 PM`), O3 countdown contract byte-identical + `Intl` absolute time in the tooltip (D12), O4 reduced motion gated on `enable_animations` (real key flipped live in S11), O5 backoff 60→120→…→1800 s cap measured from the armed source + S11 line-9 live outage/recovery (`failures 1→2`, `nextDelayMs 300000→600000`), O6 status-row reflow (S5 shipped; S11 live-found the wide-popup ellipsis defect → `x_expand` fix → `216×34` = 2 line boxes, popup width delta 0 px, fresh-process A/B control reproduces the old `216×17` state), O7 GNOME 45–51 compat (S10 28-row audit; one real 45–49 breakage found and fixed — `GLib.timeout_add_once` is gjs 1.88+/GNOME 50+ despite the GLib 2.74 floor → `timeout_add` + `SOURCE_REMOVE`; zero version gates needed), O8 Wayland live + X11/45–47 audit-only; (d) **acceptance closing lines** — A1 manual matrix 11/11 ticked (S11 + line-4/line-9 addenda), A2 `disable()` teardown (S11 line-10 LG transcript + S12 consolidated 5× torture: all ids `null`, sources `GONE` via `find_source_by_id`, actor sweep `[]`, `GetExtensionErrors (@as [],)` after every disable **and** re-enable). **Honest caveats (none fail a bullet):** X11 and GNOME 45–47 are **audit-verified / live-unverified** (no such session exists on this machine — S10, S11 line 11; user field reports are the missing evidence); the real session runs **pre-line-4-fix JS** until the next shell start (ESM cache), so the fixed two-line hint needs one human one-look after the next login (S12 §1 caveat — the only outstanding confirmation; everything else was measured against the live widget or the shipped file); the S11 live-operation ledger closed at **2/2** (live 401 + device-flow start, both documented; zero scripted traffic in S1–S10 and S12). Deviations ratified in `docs/planning/architecture.md` A10–A14 + the A9 write-order fix (18em cap, structural retry bound, backoff semantics, tooltip approach, `dconf watch` is not a write-order instrument). Folded to M5: stale prefs polling subtitle («Takes effect in a later milestone» — wrong since M2), runtime-disabled-while-enabled investigation, the line-4 one-look, CHANGELOG M4 entries. |
 
 ## Goal
 
@@ -800,10 +800,10 @@ check):**
 - [x] All eleven matrix lines ticked (or the unticked ones listed as
       blockers with the exact reason), each with a screenshot or an LG output
       transcript in `/tmp/opencode/m4-s11/`.
-- [ ] Zero token material anywhere (redaction-safe in-memory count over the
+- [x] Zero token material anywhere (redaction-safe in-memory count over the
       transcript + journal = 0; `dummy-invalid-key-m4` is safe by
       construction).
-- [ ] Live operations used: ≤ 2 (record the ledger: the 401 check + the
+- [x] Live operations used: ≤ 2 (record the ledger: the 401 check + the
       device-flow start; the poll loop of the cancelled flow is the sanctioned
       bounded sequence and counts as part of op 2).
 
@@ -849,12 +849,12 @@ reports, the planner records the verdict).
 
 **Acceptance criteria:**
 
-- [ ] The ROADMAP M4 acceptance paragraph has recorded passing evidence,
+- [x] The ROADMAP M4 acceptance paragraph has recorded passing evidence,
       with seam-renders vs live states labeled honestly.
-- [ ] Torture: 5× armed toggle leaves nothing (per above).
-- [ ] Leak counts 0 (key material — `api-key` values, oauth tokens — over
+- [x] Torture: 5× armed toggle leaves nothing (per above).
+- [x] Leak counts 0 (key material — `api-key` values, oauth tokens — over
       journal + evidence + repo).
-- [ ] All checkboxes S1–S11 marked (or blockers listed); reset verified.
+- [x] All checkboxes S1–S11 marked (or blockers listed); reset verified.
 
 **Verification (runnable):** the commands of notes 1–3 (sub-checks reuse the
 S2–S9 harness snippets); summary in "Coder feedback".
@@ -2936,3 +2936,225 @@ strings. The narrow 233 px run matches S5's harness width and passes there too.
 `torture.log`, `gjs-suites.log`, `pack.log`, `redaction-sweep.txt`, the
 screenshot + crop, and the harness scripts; `/tmp/opencode/l4/` keeps the raw
 run). Scripts stay in `/tmp` (never in `scripts/`).
+
+### S12 — Acceptance sweep + hygiene + test-data reset (2026-12-11)
+
+**Status: done — evidence only, no product code touched.** The only file this
+task writes is this sprint file. Zero scripted live operations (ledger at the
+end): the harness ran against an **isolated dconf profile** with
+`api-key=''` + `key-auto-detect=false`, so `resolveKey` returns `null` and the
+extension never enters a fetch path — asserted by `state {kind:'none'}` and
+`fetchCount 0` at every enable, and by `grep -c 'opencode\.ai' shell.log` = **0**.
+The real session's own polling was not touched.
+
+#### 1. ROADMAP M4 acceptance walk — evidence table
+
+Legend: **live** = real session / real data; **seam** = render seam in a shell
+process; **audit** = source/API audit only. "PASS" is the consolidated verdict;
+the pointer column is where the primary evidence lives.
+
+| # | M4 acceptance item | Verdict | Evidence |
+|---|---|---|---|
+| U1 | **User req: bar-mode toggle**, consumption by default, live switch to remaining | **PASS** (live + seam) | S2 items 1–3/6–7: consumption `6.5/7.5/9.5em` + `65/75/95% used`, toggle → `3.5/2.5/0.5em` + `35/25/5% left` with **UREQ delta 0**, prefs `Show consumption` switch flips live in the same prefs process (screenshots `s2-prefs-*`). S11 line 1: live `0% / 51% / 75% used`, OFF → `100% / 49% / 25% left`, ON → back, journal silent during both toggles. Key `show-consumption` (`b`, default `true`) is the only new settings surface. |
+| U2 | **User req: threshold colours** — amber ≥70 % consumed, red ≥90 %, always red on `rate-limited`, accent below | **PASS** (live + seam) | S2 items 2/4–5: boundary seam rows 69/70/89 → normal/warn/warn, 90/100/10 → crit/crit/normal, rate-limited 120 % → clamped fill + `-fill-crit`, rate-limited 5 % → crit (always-red); class names `…-bar-fill-warn|-crit`, CSS literals `#c88800` / `#c01c28`. S11 line 2 (LG, live shell): 65/75/95 → base blue / amber / red in one popup (**live colour samples** `(200,136,0)`), rate-limited 5 % → red. S6: colours identical in light/dark. |
+| O1 | **Icon reflects the tightest limit** | **PASS** (live + seam) | S3 items 1–3/6: 65/75/95 → `-crit`; 30/50/20 → base; rate-limited 5 % outranks 90 % → `-crit`; every error render → base class. S3 item 6 CSS probe: `-warn` resolves `200,136,0`, `-crit` `192,28,40`. Live: S11 line 3 amber icon at 75 % monthly; red icon for the 95 % seam render; S12 iter 5 icon `system-status-icon opencode-limits-icon-crit`. |
+| O2 | **Tooltip** (supplementary, no platform API) | **PASS** (live + seam) | S4 items 2/4–5: hand-rolled `St.Label`, 300 ms one-shot, hide on hover-out/menu-open, error text = status primary, teardown destroys the uiGroup actor. S11 line 3: real hover text verbatim `Tightest limit — Monthly: 75% used · resets in 2d 1h · Dec 13, 2026, 2:14 PM` + screenshot. S12: tooltip visible in every torture lifetime — `Key expired or invalid` in error states, pinned string in the ok state. |
+| O3 | **Countdown formatting + locale-safe times** | **PASS** (live + seam) | Countdown strings stay byte-identical (`4h 18m`, `3d 8h`, `<1m`, `now`, `unknown`) — sprint-002 contract, re-asserted by the `usage` suite (93 assertions). Absolute time via `Intl.DateTimeFormat(undefined, {dateStyle:'medium', timeStyle:'short'})` — S4 item 1/2 string-equality test + S11's live string above; S12's headless ok tooltip independently rendered `… · Dec 11, 2026, 5:26 PM`. |
+| O4 | **Reduced motion respected** | **PASS** (live + seam) | S4 item 3: the tooltip fade is the extension's **only** animation and is gated on `St.Settings.get().enable_animations`; no other `ease(`/`add_transition` in the tree. S11 line 3 flipped the real `org.gnome.desktop.interface enable-animations`: gate on → `opacity 0` + live transition; gate off → `opacity 255`, no transition; restored. |
+| O5 | **Backoff on 429/5xx, graceful offline** | **PASS** (live + seam) | S9: measured armed delays 60 s / 120 s / 240 s / 480 s / 960 s / **1800 s cap** from `find_source_by_id().get_ready_time()`, real timer tick, 429 counts like 500, transport failure counts, offline keeps the cached bars byte-identically (`Network error` / `Showing last data`), popup-open refresh allowed during backoff outside the 60 s throttle, no `Retry-After` read. S11 line 9: live outage — `failures 1→2`, `nextDelayMs 300000→600000`, row `Network error` / `Showing last data` with unchanged bars, recovery on the first popup-open refresh after the link returned. |
+| O6 | **Status-row reflow** (long error states do not widen the popup) | **PASS** (live + seam) | S5: two stacked `PopupBaseMenuItem` rows (no vertical box ⇒ no version gate), hint wraps at a CSS `max-width` cap; all eight sprint-002 seam rows byte-identical. **S11 line 4** found the cap honoured but the label *ellipsized* (216 × 17 px, one line) in a wide popup and the **fix** shipped: drop `x_expand` on the hint label (S11 addendum, `extension.js` only). Real session after the fix: `216 × 34` px = **2 line boxes**, `is_ellipsized() = false`, full `Legacy OpenCode login key expired — create a new key`, popup width 359 = short-hint 359 (**delta 0**), fresh-process A/B control reproduces the old `216 × 17` / ellipsized state. **S12 re-confirmed in a fresh 51.2 process** from the shipped file: `hint.x_expand=false`, `line_wrap=true`, cap 216 px, natural height at the cap = 2 × the single-line minimum (ratio 2.0), full text retained, cached bars kept (`20/75/95 % used`); both status rows visible in torture iterations 1–4. |
+| O7 | **GNOME 45–51 compat pass (gates where needed)** | **PASS** — 45–51 **audit-verified**, 51.2 live-verified | S10's 28-row audit table: 27 rows 45–51/guarded/not-used, **1 fixed** (`GLib.timeout_add_once` is a gjs 1.88+/GNOME 50+ API despite the GLib 2.74 floor → replaced by `timeout_add` + `SOURCE_REMOVE`, the pattern the shell itself uses on 45); **zero `Config.PACKAGE_VERSION` gates shipped and none needed**. Root greps re-run by S12: `NO-CONFIG`, `PORTABLE-OK`, `LITERALS-ONLY-OK`, signal inventory `7 connects / 7 disconnects`, sources = 1 poll one-shot + 1 tooltip one-shot. |
+| O8 | **Wayland + X11 check** | **PASS with a recorded limit** | Wayland **live**: this session is `XDG_SESSION_TYPE=wayland` on GNOME Shell 51.2, and every S2–S12 harness ran headless **Wayland** (S12's probes read `session: wayland` each time). X11: **audit-only, live-unverified** — GNOME 50 removed X11 sessions, so a 51.2 machine cannot run one (S10; S11 line 11). GNOME 45–47 also audit-only (S10). No protocol-specific API exists in the tree (`NO-PROTOCOL-API`). |
+| O9 | **Six states covered** | **PASS** (live + seam, labeled) | S11 line 6: **live** = ok (real data), expired key (live 401 with `dummy-invalid-key-m4`), no key configured (`api-key=''` + `key-auto-detect=false`); **seam** (live-unreachable per research risk 3) = rate-limited, entitlement (`OpenCode Go subscription required`), network error (`Network error` / `Showing last data`, cached bars). S12 additionally exercises the `none` state live in a fresh process at every enable (6 renders per run). |
+| A1 | **Manual test matrix checked on the dev machine** | **PASS** | S11: all eleven matrix lines ticked with screenshots / LG transcripts in `/tmp/opencode/m4-s11/`; live-operation ledger **2/2** (the sanctioned bounded device-flow poll counts inside op 2). |
+| A2 | **`disable()` leaves no sources, signals, or actors** | **PASS** (live + harness, 5× here) | Per-task tortures during S2–S9 (each ×5, armed) and S11 line 10 in the real session (indicator absent, tooltip gone from `uiGroup`, `GetExtensionErrors (@as [],)`). **S12 consolidated 5× run (this task):** 163 assertions, 0 failures — every post-disable snapshot: indicator absent, `stateObj` auditable, `timerId` + tooltip one-shot + hover + menu-open + all five settings ids **null**, saved poll and tooltip source ids **GONE** via `find_source_by_id`, tooltip/indicator/icon/settings/client/cancellable/tokenManager/tokenStore **null**, `_rows` empty, failure counter and delay `0`, recursive actor sweep over `uiGroup` + panel for `opencode-limits*` style classes `[]`; `GetExtensionErrors (@as [],)` after every disable **and** after every re-enable; `JS ERROR` 0. |
+
+**Honest labels:** U1/U2/O1/O2/O3/O4/O5/O9 are live-and-seam covered;
+O6 was live-found broken and then fixed+verified; O7/O8's 45–47 + X11 halves are
+**audit-verified only** (recorded in S10 and the ROADMAP risk list — a user
+report from those environments is the missing evidence, not a sprint defect).
+
+**Real-session caveat (one-look human check).** The S11 re-login put the M4 JS
+into the running session, but the **line-4 fix landed after that re-login**, so
+the live session still runs the pre-fix hint label until the next shell start
+(ESM cache). S11 applied the fix value to the live widget and measured it, and
+S12 proved the file in a fresh 51.2 process. **Human checklist addition:** after
+the next login/open a popup with a long error hint (or let a key expire) and
+confirm the hint wraps onto two lines without widening the popup — that is the
+only outstanding one-look confirmation for M4 (S11's matrix already ticked
+everything else).
+
+#### 2. Offline regression sweep (all green)
+
+```
+gjs -m tests/{usage,keys,oauth,oauth-manager,signin,prefs-account}-test.js
+                                        -> ALL PASS (6/6)
+node --check extension.js prefs.js lib/*.js tests/*.js
+                                        -> OK (14 files: 2 + 5 lib + 7 tests)
+glib-compile-schemas --strict extension/schemas/   -> SCHEMA-OK
+gsettings get … show-consumption (GSETTINGS_SCHEMA_DIR=…)  -> true
+async-disable grep (comment-aware, S12 form):
+  grep -nE 'async[[:space:]]+disable' extension/extension.js |
+    grep -vE '^[0-9]+:[[:space:]]*(//|\*)'          -> no output (SYNC-DISABLE-OK)
+logging inventory (comment-filtered): exactly the two allowed lifecycle lines
+  extension.js:331  log.log(`${this.uuid}: enabled`);
+  extension.js:422  log.log(`${this.uuid}: disabled`);
+lib/usage.js: PURE-OK (zero gi://, zero logging)
+./scripts/pack.sh -> OK: zip audit passed (5 required entries, nothing unexpected;
+  lib/ shipped: client,keys,oauth,signin,usage; no tests/ entry)
+gnome-extensions pack extension/ (plain, --out-dir=/tmp/…) -> rc=0, lib/ omitted
+  by design (AGENTS: pack.sh is the supported path; the ROADMAP wording fix is
+  an orchestrator/release item, not a code defect)
+```
+
+The async-disable grep is S12's reworded, **comment-aware** form (the sprint-001
+process note): the file's own mandated comment ("must stay synchronous: async
+disable() throws on Shell 51") cannot self-match, and the plan snippet no
+longer contains the bare phrase.
+
+Additional static checks: theme-colour functions **LITERALS-ONLY-OK**
+(comment-aware; the two stylesheet comments that quote `alpha(@theme_*)` are the
+only raw matches), `PORTABLE-OK` (no `vertical:`/`Meta.Rectangle`/`global.display.`/
+`is_wayland`/`Clutter.Backend`), `NO-CONFIG`, signal inventory 7/7, sources = one
+`timeout_add_seconds` poll one-shot + one `timeout_add` tooltip one-shot, and the
+only `timeout_add_once` occurrence is the explanatory comment at
+`extension.js:516`. The packed `extension.js` md5 equals the worktree's
+(`2746cefcab0f29e9567f5e83670fe04a`), so the shipped file is the audited one.
+
+#### 3. Teardown torture ×5 (the consolidated run)
+
+Environment: one **fresh** headless GNOME Shell **51.2**, `--headless --no-x11
+--virtual-monitor 1920x1080 --wayland --unsafe-mode`, **isolated dconf profile**
+(profile file `user-db:m4s12`, `XDG_CONFIG_HOME` redirected, both set **outside**
+`dbus-run-session`; real dconf snapshotted and diffed afterwards
+`REAL-DCONF-UNCHANGED`, no stray db, real `enabled-extensions` byte-identical).
+Scripts in `/tmp/opencode/m4-s12/h/` (never in `scripts/`).
+
+Every lifetime armed **simultaneously**: poll timer armed with a **grown
+backoff** (`_consecutiveFailures = 3` → 4 × 300 s = **1 200 000 ms**; measured
+ready deltas `1 199 412–1 200 221 ms`), the tooltip **visible**, a **pending
+tooltip one-shot** (4 s delay seam) and (iterations 1–4) the **error rows with
+the long hint** plus cached bars. Iteration 5 repeats with an ok render (base
+300 000 ms timer, measured 297 862 ms) to prove the sweep does not depend on the
+error state. Iterations report, per lifetime:
+
+| Check | Result (×5) |
+|---|---|
+| pre: indicator present, poll source live, armed delay matches backoff, tooltip one-shot live + tooltip visible, menu closed | PASS |
+| pre (1–4): `auth-expired`/`account-json`, primary + hint rows visible, full legacy hint, cached bars `20/75/95 % used`, icon base class | PASS |
+| pre (5): `ok`, no status row, icon `-crit`, tooltip `Tightest limit — Monthly: 95% used · resets in 2h 59m · Dec 11, 2026, 5:26 PM` | PASS |
+| post-disable: indicator absent, `stateObj` kept for audit, **all ids null** (`timer`, tooltip one-shot, hover, menu-open, 5 settings), saved poll + tooltip sources **GONE**, `tooltip/indicator/icon/settings/client/cancellable/tokenManager/tokenStore` all null, `rows` 0, counters 0, **actor sweep `[]`** | PASS (5/5) |
+| post-disable: `GetExtensionErrors` `(@as [],)` | PASS (5/5) |
+| re-enable: indicator back, `state none`, `fetchCount 0` (zero traffic), poll timer armed again, errors `(@as [],)` | PASS (5/5) |
+
+Run totals: **163 PASS / 0 FAIL**, `JS ERROR 0`, `JS WARNING 0`, CSS-parse
+warnings 0, extension error/exception lines 0, lifecycle lines 11 (1 boot enable
++ 5 disable + 5 enable), `opencode.ai` strings in the shell log **0**. Journal
+(`_COMM=gnome-shell`, window since 14:15): `JS ERROR` **0**. Evidence:
+`/tmp/opencode/m4-s12/h/` — `run-final4.txt`, `shell.log`, `line4.json`,
+`iter-{1..5}/{pre,after,post}.json`, `iter-*/errors-after*.txt`, `writer-out.json`.
+
+#### 4. Redaction sweep, test-data reset, hygiene
+
+- **Redaction (in-memory, counts only):** 7 credential patterns
+  (`Bearer …`, `sk-…`, `oc_(sk_)?…`, `gsk_…`, `"api_key": "…"`,
+  `oauth-*-token '…'`, bare `oauth-*-token = …`) over the **315 files** of the
+  S12 evidence tree, the S11 evidence tree and the repository + the shell
+  journal since 14:15 → **`LEAKCOUNT patterns=7 hits=0`** (evidence/repo 0,
+  journal 0).
+  The `dummy-invalid-key-m4` literal is safe by construction: 0 journal lines;
+  it appears only in `docs/sprints/sprint-004.md` (ledger/plan text) and S11's
+  sweep script. The only raw pattern hit found while tuning the sweep was
+  `docs/sprints/sprint-003.md`'s documented `dummy-refresh-token-m3` /
+  `dummy-access-token-m3` **test scaffolding** (4 lines in a plan document, not
+  credentials); the final pattern excludes the documented `dummy-` prefix and
+  reports 0.
+- **Settings reset (real dconf):** explicit one-shot writer
+  (`Gio.Settings.sync()`) → `api-key ''`, `key-auto-detect true`,
+  `polling-interval 300`, `show-consumption true`,
+  `oauth-access-token ''`, `oauth-refresh-token ''`, `oauth-expires-at int64 0`
+  — read back and matching both the harness's before/after snapshots
+  (`REAL-DCONF-UNCHANGED`) and the task-start snapshot
+  (`real-settings-before.txt`, `KEYS-UNCHANGED (all 7)`).
+- **Real `enabled-extensions`:** 16 entries before and after, byte-identical
+  (`REAL-DCONF-UNCHANGED`; the isolated profile's enabled list never touched the
+  real key).
+- **Dev symlink:** `~/.local/share/gnome-shell/extensions/opencode-limits@…`
+  → `/home/god/…/gnome-shell-opencode-indicator/extension`, target intact
+  (`metadata.json` present).
+- **Repo tree:** no git command was run during the task (the brief forbids
+  them); one read-only `git status --porcelain` at the very start reported a
+  clean tree (before any edit), and nothing state-changing was ever invoked.
+  Evidence is the mtime inventory: the only files newer than this task's start
+  under `extension/`, `tests/`, `scripts/`, root and `docs/` are the gitignored
+  build artifact `extension/schemas/gschemas.compiled` and this sprint file
+  (the sole hand-edited file). `dist/` holds only the packed zip (gitignored).
+  An md5 manifest of `extension/`, `tests/`, `scripts/` (40 entries) is in
+  `/tmp/opencode/m4-s12/tree-manifest.txt`.
+- **No `~/.config/dconf/m4s12`:** `ls ~/.config/dconf/` → `user` only.
+
+#### 5. Decisions log — D1–D12 as shipped
+
+| # | Decision | Shipped |
+|---|---|---|
+| D1 | `show-consumption` (`b`, default true), not `bar-mode` enum | **as planned** (only new key; prefs `Display` group) |
+| D2 | Thresholds as constants `70`/`90`, keyed on consumption in both modes | **as planned** (`lib/usage.js`) |
+| D3 | Colour via style classes + literals `#c88800` / `#c01c28` | **as planned** |
+| D4 | `-st-accent-color` upgrade closed as won't-fix | **as planned** (S10 grep: literals only) |
+| D5 | Hand-rolled tooltip, decision-5 text + `Intl` absolute time | **as planned** + two flagged safety additions: hide-on-menu-open, `_tooltipDelayMs` seam (S4) |
+| D6 | Status row = two stacked menu rows, CSS `max-width` cap, no version gate | **as planned**, with a measured cap deviation (`18em` instead of `28em` — the 28em value cannot satisfy the plan's own width-equality criterion on this theme; S5, awaiting planner ratification) and the S11 line-4 height fix (drop `x_expand`) |
+| D7 | Thinner bars via wrapper `St.Bin` (fallback: row padding) | **wrapper shipped** (7 px vs 17 px; S6) |
+| D8 | Self-write filter kept as shipped | **as planned** (S11 line 8 live observation; harness case unchanged) |
+| D9 | 401→exactly one forced refresh + one retry, oauth only | **as planned**, retry bound implemented structurally (one `if`, one retry call site, no loop) — functionally identical |
+| D10 | Consecutive-failure backoff, cap 30 min, no `Retry-After` | **as planned**; two flagged nuances: terminal states reset the counter, manual popup-open failures also reshape the armed delay |
+| D11 | `resetsAt` "window not started" relabel | **not done** (won't-fix, as planned) |
+| D12 | Countdown strings byte-identical; absolute time in the tooltip | **as planned** |
+
+#### 6. Notes for the planner / open items
+
+1. **Live-operation ledger: 0/0.** S12 issued no request to `opencode.ai`:
+   isolated profile with no key ⇒ `state none`, `fetchCount 0` at boot, after
+   each of the 5 re-enables and at the end; `grep -c 'opencode\.ai' shell.log`
+   = 0. The real session's own 5-min poll was left alone.
+2. **S1–S11 checkboxes:** all are now `- [x]`. S11's last two acceptance boxes
+   (redaction 0, live ops ≤ 2) were ticked in this task on the strength of S11's
+   own evidence (`redaction-sweep-phase1.txt` 0/0; final ledger 2/2); no S11
+   narrative text was changed.
+3. **CHANGELOG is still `## [Unreleased]` → "(nothing yet)"** although M4 has
+   user-visible changes (S2 consumption default + thresholds, S3 icon, S4
+   tooltip, S5 reflow, S6 thinner bars, S8 401 retry, S9 backoff). Planner-owned
+   (flagged since S5 note 5) — the last user-visible item to close before the
+   M4 verdict/tag.
+4. **Ratification requested:** S5's `18em` cap deviation (measured; see S5) and
+   S9's two documented nuances (terminal states reset the counter; a manual
+   popup-open failure grows the next delay). None needs code for the verdict to
+   pass; each is a one-line change if the planner prefers the literal wording.
+5. **Line-4 real-session confirmation** is the one remaining human one-look (see
+   the caveat in §1); everything else in the S11 matrix is ticked.
+6. **A9 / research corrections found while building this harness** (worth
+   folding into `docs/research/gnome-shell.md` §6 / A9 — planner-owned):
+   (a) `DCONF_PROFILE=user-db:m4s12` is **not** a valid value — dconf reports
+   "unable to open named profile … using the null configuration"; the working
+   form is an absolute **profile file** containing `user-db:m4s12`, with
+   `XDG_CONFIG_HOME` redirected and both exported **outside** `dbus-run-session`
+   (otherwise a pre-existing session `dconf-service` silently writes the real
+   db — reproduced here, and the writes were lost without the flush);
+   (b) the flush call is the **static** `Gio.Settings.sync()` — a per-instance
+   `.sync()` does not exist, and the first S12 run lost `enabled-extensions` /
+   `key-auto-detect` exactly as A9 warns (the extension then booted in the
+   distro-default extension set);
+   (c) the extensions D-Bus interface is exported at object path
+   `/org/gnome/Shell` (interface `org.gnome.Shell.Extensions`), not at
+   `/org/gnome/Shell/Extensions`;
+   (d) `org.gnome.Shell.Eval` **JSON-encodes** a returned string, so a base64
+   payload arrives as a JSON string literal (strip the outer quotes) — the
+   "Eval double-encoding" hazard's concrete shape.
+7. **Version drift (cosmetic):** sprint text says 51.1; machine is 51.2 /
+   gjs 1.90.2 / GLib 2.90.2 (S10 note 2 stands, `pack.sh` warning text
+   untouched).
+8. **Scope:** no product code was changed in S12; every acceptance checkbox it
+   owns is ticked, and the four ROADMAP M4 acceptance lines all have passing
+   evidence above. The verdict itself is the planner's (`Verification verdict`
+   line left untouched).
+
+**Blockers:** none.

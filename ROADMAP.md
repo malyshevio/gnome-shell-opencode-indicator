@@ -16,7 +16,7 @@ goal list.
 |---|---|---|---|
 | 1 | Research: OpenCode API | ✅ done | `docs/research/opencode-api.md` (verified 2026-12-09) |
 | 2 | Research: GNOME Shell platform | ✅ done | `docs/research/gnome-shell.md` (verified 2026-12-09) |
-| 3 | Implementation | 🚧 in progress | M1 ✅ (`docs/sprints/sprint-001.md`), M2 ✅ (`docs/sprints/sprint-002.md`), M3 ✅ (`docs/sprints/sprint-003.md`) — M4 next |
+| 3 | Implementation | 🚧 in progress | M1 ✅ (`docs/sprints/sprint-001.md`), M2 ✅ (`docs/sprints/sprint-002.md`), M3 ✅ (`docs/sprints/sprint-003.md`), M4 ✅ (`docs/sprints/sprint-004.md`) — M5 next |
 
 ## Milestones (Phase 3)
 
@@ -94,7 +94,18 @@ pasted key, the sign-in flow alone gets all three bars working; refresh keeps
 it working after `expires`; revocation/logout leaves no tokens on disk; no
 token material in logs.
 
-### M4 — Polish: UX and resilience
+### M4 — Polish: UX and resilience — ✅ done
+
+**Status:** ✅ done — accepted 2026-12-11 (planner verdict PASS).
+Evidence: `docs/sprints/sprint-004.md` (S1–S12 feedback, S11 line-4 fix +
+line-9 addenda, S12 acceptance evidence table + `Verification verdict` line).
+Standing caveats (see Risks): X11 + GNOME 45–47 are audit-verified /
+live-unverified; the real session runs pre-line-4-fix JS until the next shell
+start (one human one-look folded to M5); the S11 live-operation ledger closed
+at 2/2 (both documented). Shipped deviations are ratified in
+`docs/planning/architecture.md` A10–A14 (18em hint cap, structural 401-retry
+bound, backoff semantics, tooltip approach, `dconf watch` is not a
+write-order instrument).
 
 **User requirements (2026-12-10, decisions recorded):**
 
@@ -104,7 +115,9 @@ token material in logs.
 - **Threshold colors**: bar fill turns **yellow at ≥70% consumed** and
   **red at ≥90% consumed** (and always red when `status: rate-limited`);
   between thresholds the normal accent color. (The `ok`/`limited` status
-  classes stay for their existing role.) — ⏭️ next
+  classes stay for their existing role.) — shipped: one `show-consumption`
+  (`b`, default `true`) key, thresholds as `lib/usage.js` constants, CSS
+  literals `#c88800`/`#c01c28`.
 
 - Indicator icon reflects the tightest limit (e.g. turns warning-colored when
   `rate-limited`); tooltips.
@@ -112,20 +125,46 @@ token material in logs.
 - Backoff on HTTP 429/5xx; graceful offline state.
 - GNOME 45–51 compat pass (version gates where needed) and Wayland + X11
   check.
+- Recorded leftovers shipped with M4: status-row reflow (stacked rows, hint
+  wrapped at an 18em cap — long error states no longer widen the popup),
+  thinner bars (7 px vs 17 px, `St.Bin` wrapper route), 401→refresh→retry
+  once for the `oauth` source, token-store unification (A8). Closed as
+  won't-fix: the `-st-accent-color` upgrade (decision 4) and the `resetsAt`
+  "window not started" relabel (decision 11).
 
 **Acceptance:** states covered — ok / rate-limited / expired key / no
 subscription / network error / no key configured; manual test matrix in the
 sprint file checked on the dev machine; `disable()` leaves no sources,
 signals, or actors (verified in Looking Glass).
 
-### M5 — Release readiness
+### M5 — Release readiness (next)
 
 - `scripts/pack.sh` produces the EGO zip; zip contents audited
   (`--extra-source` completeness).
-- README/user docs final; license header (GPL-3.0-or-later); strings review;
-  EGO review-guidelines checklist (incl. clean `disable()`, no excessive
-  logging, AI-assisted code fully understood and justified).
+- README/user docs final; **fix the stale "plain `gnome-extensions pack` must
+  work" wording in README/AGENTS** (sprint-002 S7 — orchestrator's release
+  edit); license header (GPL-3.0-or-later); strings review incl. the **stale
+  prefs polling subtitle** («Takes effect in a later milestone» — false since
+  M2; folded from sprint-004 S11 note 2) and the cosmetic `pack.sh` warning
+  text hardcoding "51.1" (sprint-004 S10 note 2); EGO review-guidelines
+  checklist (incl. clean `disable()`, no excessive logging, AI-assisted code
+  fully understood and justified).
+- **CHANGELOG.md M4 entries** (still `## [Unreleased]` → "nothing yet" while
+  S2–S6/S8/S9 are user-visible; flagged since sprint-004 S5 note 5; Keep a
+  Changelog format — release-side).
+- **One-look confirmation of the line-4 hint fix in the real session** after
+  the next shell start: open a popup with a long error hint (or let a key
+  expire) and confirm the hint wraps onto two lines without widening the popup
+  (folded from sprint-004 S12; the only outstanding M4 confirmation).
+- **Runtime-disabled-while-enabled investigation** (sprint-004 S11 line-4
+  work): the extension was found disabled at runtime while settings showed
+  enabled and `GetExtensionErrors` was empty; re-enabled via `reload.sh`.
+  Cause unknown — investigate or document as a known environment quirk.
 - Optional: `gnome-extensions upload` submission.
+
+**Field reports welcome:** X11 sessions and GNOME 45–47 remain
+audit-verified / live-unverified (sprint-004 S10/S11) — a user report from
+those environments is the missing evidence.
 
 **Acceptance:** clean zip installs from Extension Manager on a fresh profile;
 checklist in the sprint file fully ticked; published or ready to publish.
@@ -140,41 +179,48 @@ checklist in the sprint file fully ticked; published or ready to publish.
   2026-12-10 (sprint-003 S1): moot — the working sign-in is the device flow
   with the fixed public `opencode-cli` client; RFC 7591 registration works
   but its clients are rejected by the Console consent screen.
-- M4 item (sprint-003 S9 note 1): token-store duplication — `extension.js`
-  ships an inline `makeSettingsTokenStore` while `lib/oauth.js` owns the
-  shared `makeGsettingsTokenStore` (byte-identical behaviour). Collapse onto
-  the shared factory (one-line import swap + S6 harness re-run); see
-  `docs/planning/architecture.md` A8.
-- M4 item (sprint-003 S6 note 2): the `changed::oauth-access-token`
-  self-write filter makes an external sign-out while the popup shows the
-  `Sign-in expired or invalid` row a no-op (both states say "sign in again") —
-  accepted for M3, revisit if the UX should react (architecture A7).
-- M4 item (sprint-003 risk 4): a 401 on `/usage` with a fresh-looking session
-  token renders `Sign-in expired or invalid` without a one-shot
-  401→refresh→retry — add the retry in M4.
-- Waiting-row UX (sprint-003 S7 note 5): the `Waiting for browser…` /
-  `Approval code: %s` rows and close-mid-flow are proven at the model + flow
-  layer and by source self-check only — **never captured on screen**. Live
-  confirmation joins the M4/user manual pass (after the re-login).
+- ~~Token-store duplication~~ (sprint-003 S9 note 1) — resolved 2026-12-11
+  (sprint-004 S7): `extension.js` now imports `makeGsettingsTokenStore` from
+  `lib/oauth.js`; A8 closed as planned and the full sprint-003 S6 harness
+  (incl. the write-order proof via the `Gio.Settings` shim) re-ran green on
+  the unified store.
+- ~~Self-write filter consequence~~ (sprint-003 S6 note 2) — closed as
+  accepted 2026-12-11 (sprint-004 decision 8 / A14): an external sign-out
+  while the popup shows the expired row stays a no-op until the next poll or
+  popup-open refresh; S11 line 8's live observation is consistent, and
+  distinguishing own-wipe from external-wipe would reintroduce the
+  `auth-expired` → `none` flip the filter prevents (A7).
+- ~~401-with-fresh-token retry~~ (sprint-003 risk 4) — resolved 2026-12-11
+  (sprint-004 S8, architecture A11): one forced refresh + one re-fetch for
+  the `oauth` source only, bounded structurally (no loop, one retry call
+  site); self-write filter proven sufficient for the rotation writes.
+- ~~Waiting-row UX live capture~~ (sprint-003 S7 note 5) — resolved
+  2026-12-11 (sprint-004 S11 line 7): first on-screen capture
+  (`Waiting for browser…` + `Approval code: …`), close-mid-flow cancels with
+  zero tokens written.
 - Revocation semantics (sprint-003 S7 note 4): the `revocation_endpoint`
   body shape and effect remain unverified/unobservable (the CLI never calls
   it) — best-effort by design; the token wipe is unconditional and does not
   depend on it.
-- Re-login note (sprint-003 S6 note 4 / S7 note 1 / S8 note 1): the real
-  desktop session runs pre-M3 JS until one re-login — the live popup shows
-  OAuth bars and the sign-in-expired row only after that. M3 acceptance
-  evidence comes from the headless fresh-process harness reading the **real**
-  settings (real shell, real dconf), not fixture-only.
-- dconf hazards (sprint-003 S7 note 3 / S9 gotcha / S8 note 2; architecture
-  A9): (i) one-shot GSettings/dconf writers must call `Gio.Settings.sync()`
-  before exit — a short-lived writer can silently lose string writes
-  (observed); (ii) `DCONF_PROFILE` is resolved **per client** and
-  D-Bus-activated services inherit the daemon's env — set the profile
-  **outside** `dbus-run-session`; (iii) a throwaway profile's
+- Re-login note (updated 2026-12-11): the S11 re-login landed the M4 JS in
+  the real session (sprint-003's pre-M3 caveat is closed). Residual: the
+  **line-4 hint fix landed after that re-login**, so the real session runs
+  pre-fix hint JS (ESM cache) until the next shell start — the one-look
+  confirmation is folded to M5.
+- dconf hazards (architecture A9 — 5 rules since 2026-12-11 — and research
+  §6 "Harness hazards"): (i) one-shot writers must call the **static**
+  `Gio.Settings.sync()` before exit (no per-instance `.sync()`) — short-lived
+  writers silently lose writes (observed twice); (ii) `DCONF_PROFILE` is
+  resolved per client and D-Bus-activated services inherit the daemon's env —
+  set it **outside** `dbus-run-session`, and the value must be a **profile
+  file** (content `user-db:NAME`) with `XDG_CONFIG_HOME` redirected —
+  `DCONF_PROFILE=user-db:NAME` alone silently falls back to the null
+  configuration (sprint-004 S12); (iii) a throwaway profile's
   `enabled-extensions` grows the distro default set — the "unchanged" check
-  must compare the **real** key; (iv) when the harness must see the user's
-  tokens, use the real dconf + snapshot/restore guard — copying tokens into a
-  second db would break the one-place-on-disk rule.
+  must compare the **real** key; (iv) user tokens stay in the real dconf under
+  a snapshot/restore guard (one-place-on-disk); (v) `dconf watch` is **not** a
+  valid write-order instrument (notifications are reordered) — prove write
+  order with a `Gio.Settings` shim (sprint-004 S7).
 - Live-request budget (sprint-003): S7 spent **14** live operations against
   its ≤ 6 line (two overrun events: the human signed out before the objective
   legs ran; two coder script bugs — a dconf-flush writer and a
@@ -200,6 +246,7 @@ checklist in the sprint file fully ticked; published or ready to publish.
   "Manual checks") and `docs/sprints/sprint-002.md` (S6–S8 "Manual checks":
   click-open throttle, polling-interval re-arm, unlink-first zip install,
   post-unlock re-check), run in the real session after the first re-login.
+  (Sprint-004's M4 interactive lines are done — S11, 11/11.)
 - Packer danger (sprint-002 S7; research §7 updated 2026-12-10):
   `gnome-extensions install --force` over the dev **symlink** EMPTIES the
   symlink's target (the repo's `extension/`) before failing — always unlink
@@ -210,16 +257,17 @@ checklist in the sprint file fully ticked; published or ready to publish.
   that cannot load — `./scripts/pack.sh` is the supported path. **The
   orchestrator fixes those two files** at release time (planner-verdict
   follow-up).
-- M4 item (S5 finding B): bar height equals the menu-row content height —
-  CSS `height` is only a floor (rows stretch children). Visually thinner
-  bars need row padding or a non-row layout.
-- M4 item (S5 finding C): theme-accent styling — `-st-accent-color` /
-  `st-*()` color functions are verified on St 51.1 but parse-unverified on
-  45–46; a version-gated upgrade needs a JS-selected stylesheet or
-  JS-injected style. Until then the safe 45–51 form is rgba/hex literals.
-- M4 item (sprint-002 S5): the status row's primary + hint labels sit on one
-  line side by side — long error states widen the popup; wrapping/reflow is
-  M4 polish.
+- ~~Bar height equals the menu-row content height~~ (S5 finding B) — resolved
+  2026-12-11 (sprint-004 S6): the `St.Bin` wrapper route shipped (row stretch
+  lands on the wrapper, the track keeps its CSS `height: 0.6em` = 7 px
+  allocated vs 17 px before); the row-padding fallback was not needed.
+- ~~Theme-accent styling~~ (S5 finding C) — closed as won't-fix 2026-12-11
+  (sprint-004 decision 4): parse unverified on 45–46 and a parse failure
+  aborts the extension; the safe 45–51 form stays rgba/hex literals.
+- ~~Status-row widening~~ (sprint-002 S5) — resolved 2026-12-11 (sprint-004
+  S5 + the S11 line-4 fix): stacked rows, hint wrapped at an 18em cap
+  (architecture A10), popup width delta 0 px; real-session one-look folded to
+  M5.
 - Entitlement state (sprint-002 risk 3): the 403 `EntitlementError` path is
   verified via the research-body fixture + the `_renderError` seam only — a
   live 403 is unreachable on the dev machine (CF 1010 masks non-Go keys).
@@ -243,5 +291,21 @@ checklist in the sprint file fully ticked; published or ready to publish.
   `grep -n 'async disable'` check self-matches the mandated comment — the
   comment-aware grep is the standard check; `sprint-planner` to reword the
   plan snippet next cycle.
+- Plan-generation defect (sprint-004 S1 note 1, open): the sprint-004 plan
+  arrived with its acceptance boxes **pre-ticked** while the status said
+  "planned", so evidence had to justify already-ticked boxes.
+  `sprint-planner` to fix plan generation — a checkbox must mean "verified".
+- Open (sprint-004 S11 line-4 work): the extension was found
+  **runtime-disabled while settings showed enabled** (`GetExtensionErrors`
+  empty) during the line-4 run and was re-enabled via `reload.sh`; cause
+  unknown. M5 investigation note — no silent fix without a repro.
+- X11 + GNOME 45–47 stay audit-verified / live-unverified (sprint-004
+  S10/S11 line 11: X11 sessions were removed in GNOME 50 and no 45–47
+  install exists here) — M5 field reports from those environments are the
+  missing evidence.
+- Sprint-004 politeness held at **2/2** live ops (plan ≤ 2; S1–S10 and S12
+  spent zero) — the sprint-003 lesson ("order manual steps so a human action
+  cannot precede the objective legs") worked; keep that ordering discipline
+  in future plans.
 - EGO "not AI-generated" policy: keep code minimal and review every line
   before submission.
