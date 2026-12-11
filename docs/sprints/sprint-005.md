@@ -400,13 +400,26 @@ the verdict/wording handed to S4 (README troubleshooting) and recorded in
 
 **Acceptance criteria:**
 
-- [ ] `/tmp/opencode/m5-s3/timeline.md` exists with the journal excerpt around
-      the event and the environment facts of step 3 (commands + output).
-- [ ] The verdict is one of the three step-4 outcomes, stated explicitly in
-      "Coder feedback", with the evidence pointer.
-- [ ] The draft README troubleshooting paragraph (step 5) is in "Coder
-      feedback", matched to the verdict.
-- [ ] Zero code changes and zero writes to dconf/journal (read-only task).
+- [x] `/tmp/opencode/m5-s3/timeline.md` exists with the journal excerpt around
+      the event and the environment facts of step 3 (commands + output). —
+      verified: `timeline.md` (8 numbered sections) + `journal-excerpt.log` (75 lines);
+      event window `14:06:33–14:07:31` verbatim, environment commands/output,
+      code citations from the installed 51.2 gresource.
+- [x] The verdict is one of the three step-4 outcomes, stated explicitly in
+      "Coder feedback", with the evidence pointer. — verified: **cause
+      identified — environment quirk: lock-screen/screen-shield interplay
+      (GNOME 48+)**, with the evidence chain + residual caveat in "Coder
+      feedback" S3.
+- [x] The draft README troubleshooting paragraph (step 5) is in "Coder
+      feedback", matched to the verdict. — verified: drafted verbatim for S4
+      (user-facing command first, dev shortcut parenthesized).
+- [x] Zero code changes and zero writes to dconf/journal (read-only task). —
+      verified without git (brief forbids git commands): only
+      `docs/sprints/sprint-005.md` edited; `extension/`, `scripts/`, `tests/`
+      untouched; no `gsettings set`/`dconf write`, no `gnome-extensions
+      enable/disable`; the only journal line caused by the task is the
+      transient `org.gnome.Shell.Extensions@11` D-Bus activation from the
+      plan's own `gnome-extensions info` read.
 
 **Verification (runnable):**
 
@@ -1254,3 +1267,161 @@ The live read-back is already an S9 line 5 item ("Final look: prefs strings read
 correctly (Polling subtitle)") — that line now covers the three changed prefs
 strings. Zero `opencode.ai` traffic, zero secrets touched; no git commands run
 (orchestrator commits).
+
+### S3 — Runtime-disabled-while-enabled investigation — ✅ done (verified 2026-12-11)
+
+**Status: investigation complete. Verdict: cause identified — environment
+quirk: lock-screen / screen-shield interplay (GNOME 48+). Zero code changes,
+zero dconf writes.** Evidence: `/tmp/opencode/m5-s3/timeline.md` (full analysis,
+environment commands/output, code citations, hypothesis table) +
+`/tmp/opencode/m5-s3/journal-excerpt.log` (day-wide filtered journal) + the
+extracted shell JS under `/tmp/opencode/m5-s3/`.
+
+**The event window is pinned to 46 seconds.** In boot 0 the extension was last
+enabled at **12:54:51**, the next logged disable is **14:06:33**, the next
+logged enable **14:07:20**; `disable()` always logs (`extension.js:422`), so the
+S11 “found disabled” observation can only lie inside that window — and the S11
+live-probe script was written at **14:07:04** (`/tmp/opencode/l4/live-probe.js`
+mtime), inside it.
+
+**Journal chain, verbatim (boot 0 started 11:30:37; shell PID 4294 all day):**
+
+| Time (+05) | Event |
+|---|---|
+| 12:54:51 | `[OpenCode Limits] … enabled` (last state before the event) |
+| **14:06:33** | `[OpenCode Limits] … disabled` **and** `[tilingshell] extension is disabled` in the **same second** — no error, no settings write |
+| 14:07:00 | Bluetooth keyboard `MCHOSE G75 5.0` reconnects (`hid-generic … BLUETOOTH HID`) — human returning |
+| 14:07:10 | `org.gnome.Shell.Extensions@7` service starts — the CLI inspection that found the extension disabled |
+| **14:07:19** | `loading default theme (Adwaita)` + `[tilingshell] … enabled` — **session mode back to `user`** |
+| **14:07:20** | `[OpenCode Limits] … enabled` — **automatic re-enable by the shell** |
+| 14:07:31 | `[OpenCode Limits] … disabled` + `… enabled` — the S11 note's `./scripts/reload.sh` (already redundant) |
+
+**The discriminator is `loading default theme (Adwaita)`:** every one of the six
+all-extension disable→enable cycles in boot 0 ends with that line; the plain
+`reload.sh`-style pairs (12:37:26/42, 12:54:48/51, 14:07:31) never print it. It
+is the session-mode switch, not a settings/CLI toggle.
+
+**It is a recurring environment cycle, not a one-off desync.** Boot 0:
+11:47:02→12:00:15 (13 m 13 s), **14:06:33→14:07:19 (46 s)**, 15:56:08→16:01:50
+(5 m 42 s), 16:17:58→16:20:11 (2 m 13 s), 17:31:45→17:34:10 (2 m 25 s),
+17:49:17→17:50:12 (55 s). Boot −1 (the S11 day): 2026-12-10 17:29:58→17:50:29
+(20 m 31 s), 19:51:36→19:51:53 (17 s), 23:53:14→2026-12-11 01:48:53 (**1 h 55 m
+overnight**). Each disable hits ≥ 2 independent user extensions in the same
+second; each matching re-enable has the theme-reload marker; none leaves an
+error.
+
+**Mechanism, code-proven on the installed GNOME Shell 51.2** (extracted
+read-only from `/usr/lib64/gnome-shell/libshell-51.so`):
+
+1. `js/ui/extensionSystem.js:49–51` — `Main.sessionMode.connect('updated', …)`
+   → `_sessionUpdated()` (`:800–804`) → `_onEnabledExtensionsChanged()`
+   (`:566–600`).
+2. `_onEnabledExtensionsChanged()` disables **every** extension for which
+   `!this._extensionSupportsSessionMode(uuid)` and re-enables them when the
+   mode supports them again.
+3. `_extensionSupportsSessionMode()` (`:170–183`) compares the extension's
+   `sessionModes` with `currentMode`/`parentMode`; `:396` defaults metadata
+   without `session-modes` to **`['user']`** — our `metadata.json` has none.
+4. `js/ui/sessionMode.js` — `DEFAULT_MODE = 'restrictive'` with
+   `enabledExtensions: []` (`:11`, `:32`); the `unlock-dialog` mode (`:67`)
+   inherits it, so `['user']` extensions do not “support” the mode.
+5. `js/ui/screenShield.js:614–632` (`activate()`) **pushes
+   `unlock-dialog` on every shield activation**, and `:550–552` pops it on
+   wake/input.
+6. `_onStatusChanged()` (`:246–282`) activates the shield on session idle
+   (`idle-delay = 900 s`). **`lock-enabled=false` only skips the password
+   `lock()`, not the shield/mode switch** — which is exactly why an
+   agent-driven session (commands do not count as input) hits this after 15
+   minutes of keyboard inactivity; `idle-activation-enabled=true` on this
+   machine.
+
+**Hypotheses (plan step 2), each judged against evidence:**
+
+| # | Hypothesis | Status | Key evidence |
+|---|---|---|---|
+| a | Lock-screen / shield session-mode interplay (GNOME 48+) | **supported** | the exact 46 s window; all-user-extension disable + theme-reload re-enable; installed-shell code path; 9 recurrences across two boots whose lengths match human absence; `idle-activation-enabled=true`, `idle-delay=900`; keyboard reconnect at 14:07:00. Limit: the journal has **no literal “locked” line** (GNOME does not journal shield activation; only `SetLockedHint`/D-Bus), so identification is code-path + signature, not a log word. |
+| b | Extension-manager state desync after the S11 torture work | **refuted** | S11/S12 torture ran in headless fresh shells with an isolated dconf profile (sprint-004 S12 note 1); Extension Manager GUI was never launched this boot (`journalctl` 0 hits, `pgrep` none); the disable hit two independent extensions and reversed itself 46 s later; `enabled-extensions` was never edited. |
+| c | Crash / error recovery | **refuted** | 0 `JS ERROR`, 0 segfault/core/OOM in boot 0; shell PID 4294 constant; `GetExtensionErrors (@as [],)`; crash-protection marker absent; orderly enable sequence. |
+| d | Something else (suspend, `disable-user-extensions` flip, shell restart, plain DPMS blank) | **not supported** | no suspend/resume in the boot; `disable-user-extensions=false` now and a flip would re-enable **without** the theme reload; no shell restart; a plain DPMS blank without the shield would not trigger the session-mode switch. |
+
+**Verdict (plan step 4, option 1): environment quirk — lock-screen
+interplay (GNOME 48+), as designed.** While the screen shield is up (idle
+blur/blank after 15 min, a manual lock, or lock-on-resume) the shell disables
+every extension without `session-modes: ["user", "unlock-dialog"]` — settings
+untouched, no error — and re-enables them when the shield goes away. Our code
+is not involved. **No code change** (ROADMAP: no silent fix without a repro).
+
+**README troubleshooting paragraph (draft for S4 — matched to the verdict;
+land verbatim or with editorial trimming only):**
+
+````markdown
+### The indicator disappears while the screen is locked
+
+This is GNOME Shell behaviour, not an extension failure. GNOME Shell 48 and
+newer suspends extensions while the lock screen is active — including the
+screen shield that comes up after the screen has been idle for a while, even
+when password locking is turned off — and re-enables them on unlock. While the
+shield is up, `gnome-extensions info opencode-limits@malyshevio.github.io`
+reports the extension as *enabled* but *not active* (`State: INACTIVE`), and
+`GetExtensionErrors` stays empty; the extension's settings are untouched. It
+comes back by itself on the first input after unlock.
+
+If it does not come back, re-enable it and check the log:
+
+```bash
+gnome-extensions disable opencode-limits@malyshevio.github.io
+gnome-extensions enable  opencode-limits@malyshevio.github.io
+journalctl -f -o cat /usr/bin/gnome-shell | grep -E 'opencode|JS ERROR'
+```
+
+(From a git checkout, `./scripts/reload.sh` does the same disable/enable.)
+````
+
+**Notes for the planner / S4 / S9:**
+
+- The S11 journal **re-enable preceded the manual `reload.sh`** (auto re-enable
+  14:07:19–20, `reload.sh` 14:07:31). The S11 note is not contradicted — it
+  records the manual action — but the actual recovery was the shield ending.
+  For **S9 line 4** this means: while the screen is locked/blanked the
+  extension is expected to be `INACTIVE`; after unlock it must be `ACTIVE`
+  without any manual step.
+- The paragraph's user path uses `gnome-extensions disable/enable` (works for
+  Extension-Manager/EGO installs); `./scripts/reload.sh` is parenthesized as
+  the dev shortcut because end users do not have the checkout. The plan's
+  step-5 draft had this reversed.
+- `State: INACTIVE` in the paragraph is **code-derived** (`_callExtensionDisableWithRebase`
+  sets `INACTIVE`; `enabled` stays `true` because `enabled-extensions` is not
+  touched) — not captured live (locking the screen was out of scope for this
+  read-only task). S4 may soften that one clause if preferred; the behaviour
+  statement itself is evidence-backed.
+- `lock-enabled=false` on this machine is why the README must say “lock screen
+  **or** screen shield”, not only “locked”.
+
+**Verification transcript (2026-12-11, read-only):**
+
+```
+$ mkdir -p /tmp/opencode/m5-s3
+$ journalctl --since '2026-12-11 00:00' --until '2026-12-12 00:00' -o short-iso /usr/bin/gnome-shell \
+    | grep -Ei 'opencode-limits|extension|lock|screensaver' > /tmp/opencode/m5-s3/journal-excerpt.log
+$ wc -l /tmp/opencode/m5-s3/journal-excerpt.log
+75 /tmp/opencode/m5-s3/journal-excerpt.log
+$ gsettings get org.gnome.shell disable-user-extensions        → false
+$ gsettings get org.gnome.desktop.session idle-delay           → uint32 900
+$ gsettings get org.gnome.desktop.screensaver lock-enabled     → false
+$ gsettings get org.gnome.desktop.screensaver idle-activation-enabled → true
+$ journalctl -b 0 /usr/bin/gnome-shell | grep -c 'OpenCode Limits.*enabled$'  → 10
+$ journalctl -b 0 /usr/bin/gnome-shell | grep -c 'OpenCode Limits.*disabled$' →  9   (balanced from startup)
+$ journalctl -b 0 | grep -Ei 'JS ERROR|segfault|core-dump|crash|oom-kill' | wc -l → 0
+$ journalctl -b 0 | grep -Ei 'suspend|resume'                  → boot-time hits only
+$ gnome-extensions info opencode-limits@malyshevio.github.io
+  Enabled: Yes / State: ACTIVE                                  # current live state, no toggle
+$ gsettings get org.gnome.shell enabled-extensions | grep -c opencode-limits@malyshevio.github.io → 1
+```
+
+No git commands were run (per the brief; the plan's `git status --porcelain`
+line is satisfied by inspection: only this sprint file was edited — no
+`extension/`, `scripts/` or `tests/` write). No `gsettings set`/`dconf write`,
+no `gnome-extensions enable/disable`, no network traffic. The one journal line
+this task caused is the transient `org.gnome.Shell.Extensions@11` D-Bus
+activation from the plan's own read-only `gnome-extensions info` command.
+Zero secrets touched (no key material read at all).
