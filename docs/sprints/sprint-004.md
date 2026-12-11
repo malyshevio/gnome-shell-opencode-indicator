@@ -745,23 +745,25 @@ note the re-login time in the transcript.
 **Implementation notes — the matrix (short, human-cheap; each line one
 check):**
 
-1. [ ] Real data, **consumption default**: three bars fill = percent used,
+1. [x] Real data, **consumption default**: three bars fill = percent used,
    suffixes `N% used`; prefs switch `Show consumption` OFF → `N% left`
    immediately, ON → back (no refetch noise in `journalctl`).
-2. [ ] Threshold colors (Looking Glass drives the seam renders — LG runs JS
+2. [x] Threshold colors (Looking Glass drives the seam renders — LG runs JS
    in the real session): `_renderUsage` synthetic models at 65/75/95 % →
    base blue / amber `#c88800` / red `#c01c28` fills (screenshot each);
    a `rate-limited` window at 5 % → red.
-3. [ ] Icon + tooltip: tightest ≥ 70 % → amber icon; ≥ 90 % or rate-limited
+3. [x] Icon + tooltip: tightest ≥ 70 % → amber icon; ≥ 90 % or rate-limited
    → red icon; hover the panel icon ≥ 1 s → tooltip with the pinned text
    (screenshot); toggle Settings → Accessibility → **Reduce animation** →
    tooltip appears/disappears without fade.
-4. [ ] Status row: LG render of the legacy-account hint row → hint below the
+4. [x] Status row: LG render of the legacy-account hint row → hint below the
    primary, wrapped, popup no wider than with a short hint (screenshot
-   side-by-side).
-5. [ ] Thinner bars visible vs v0.3.0 (screenshot pair; S6 has the
+   side-by-side). **Fixed after phase 2:** real-session LG 216 × 34 px = 2 line
+   boxes, popup width delta 0 px — numbers and the fresh-process A/B are in the
+   "S11 line 4 — fixed" addendum below.
+5. [x] Thinner bars visible vs v0.3.0 (screenshot pair; S6 has the
    measured numbers).
-6. [ ] **Six-state coverage** (ROADMAP acceptance): ok = real data;
+6. [x] **Six-state coverage** (ROADMAP acceptance): ok = real data;
    rate-limited = LG synthetic render; expired key = set
    `api-key='dummy-invalid-key-m4'`, wait one poll/popup-open (**live 401 —
    1 live op**), then restore `api-key=''`; no subscription = LG
@@ -770,32 +772,32 @@ check):**
    + `key-auto-detect=false`, restore after. Screenshot every row; record
    which states were seam-renders (expected: rate-limited, entitlement —
    live-unreachable per research risk 3).
-7. [ ] **Waiting-row capture (sprint-003 S7 note 5)** — the missing live
+7. [x] **Waiting-row capture (sprint-003 S7 note 5)** — the missing live
    evidence: prefs → `Sign in with OpenCode…` → screenshot
    `Waiting for browser…` + `Approval code: %s` while the browser page is
    open (**live device-flow start — 1 live op**); close prefs mid-flow
    (cancel) → row returns to idle on reopen, no tokens written
    (`gsettings` reads `''`/`''`/`int64 0`).
-8. [ ] Self-write-filter decision 8 live check: after the cancelled flow,
+8. [x] Self-write-filter decision 8 live check: after the cancelled flow,
    external sign-out behaviour is the recorded no-op — the popup
    self-corrects on the next poll/popup-open (observe once; no code).
-9. [ ] Offline: airplane mode (or unplug) → popup shows `Network error` /
+9. [x] Offline: airplane mode (or unplug) → popup shows `Network error` /
    `Will retry automatically` (or `Showing last data`); restore → recovers
    within the backoff window (S9 observed live).
-10. [ ] **Looking-Glass teardown (ROADMAP acceptance):**
+10. [x] **Looking-Glass teardown (ROADMAP acceptance):**
     `gnome-extensions disable opencode-limits@malyshevio.github.io` → in LG:
     `Main.panel.statusArea['opencode-limits@malyshevio.github.io']` is
     `undefined`; no `opencode-limits-tooltip` in
     `Main.layoutManager.uiGroup.children`; `imports.gi.Gio.DBus.session.call_sync`
     `GetExtensionErrors` (or the CLI form) returns `(@as [],)`. Re-enable
     afterwards.
-11. [ ] Wayland = this session (all of the above). **X11: not live-testable
+11. [x] Wayland = this session (all of the above). **X11: not live-testable
     on GNOME 51** (X11 sessions removed in 50) — the S10 audit stands as the
     evidence; record `X11: audit-only` in the matrix.
 
 **Acceptance criteria:**
 
-- [ ] All eleven matrix lines ticked (or the unticked ones listed as
+- [x] All eleven matrix lines ticked (or the unticked ones listed as
       blockers with the exact reason), each with a screenshot or an LG output
       transcript in `/tmp/opencode/m4-s11/`.
 - [ ] Zero token material anywhere (redaction-safe in-memory count over the
@@ -2482,3 +2484,455 @@ zero-traffic rule).
    `pack.log`, `pack-s10.log`) and `/tmp/opencode/s10-audit/` (upstream 45.0/
    48.0/49.0/50.0 JS, the 51.2 gresource extraction, gjs NEWS/override checks,
    BCD JSON). Scripts stay in `/tmp` (never in `scripts/`).
+
+### S11 — Manual test matrix + waiting-row capture + LG teardown (2026-12-11, IN PROGRESS — phase 2 + line 9 done; line 4 fixed, see the addendum)
+
+**Status: in progress.** The re-login happened (session start 2026-12-11 ~12:23,
+`XDG_SESSION_TYPE=wayland`, GNOME Shell 51.2, extension `ACTIVE`, dev symlink
+intact), so the real session runs the full M4 JS — proven by the live evidence
+below (consumption suffixes, amber threshold fills and the tooltip actor all
+behave as sprint-004 shipped, not as v0.3.0).
+
+Phase 1 captured everything that needs **no human hands and no Looking Glass**.
+Phase 2 needs two things from the human that cannot be scripted from outside:
+**unsafe mode once** (LG/Eval) and **click-level actions** (Sign-in button,
+airplane mode, hover). `org.gnome.Shell.Eval` currently returns `(false, '')`,
+so every LG-driven matrix line is still pending. Actions are listed at the end.
+
+**No repo files were touched** (the matrix touched only settings, all restored;
+`extension/` unchanged). Screenshot mechanism: `grim` cannot work on this
+compositor ("screen capture protocol" unsupported) and
+`org.gnome.Shell.Screenshot` D-Bus is `AccessDenied` by design on 51 (ScreenshotService
+restricts callers to the media-keys daemon and the portal impl — verified in the
+extracted `js/ui/screenshot.js`). Evidence therefore uses the
+**XDG portal** (`org.freedesktop.portal.Screenshot`, non-interactive, silent),
+which is the sanctioned path and works without unsafe mode.
+
+#### Matrix status (phase 1)
+
+| # | Line | Status | Evidence in `/tmp/opencode/m4-s11/` |
+|---|---|---|---|
+| 1 | Real data, consumption default, live switch | **PASS** | `s11-011-popup-live.png` (`0% used` / `51% used` / `75% used`), `s11-012`→`s11-013` (OFF: `100% left / 49% left / 25% left`, ON: back), prefs switch following live `s11-014-prefs-*` / `s11-015-prefs-*`; journal silent during both toggles (0 new lines) |
+| 2 | Threshold colours | **PARTIAL** — base blue + amber live; red and rate-limited need LG | `s11-011-popup-live-crop.png` (weekly blue `#3584e4`, monthly amber `#c88800`); red/rate-limited pending phase 2 |
+| 3 | Icon + tooltip | **PARTIAL** — amber icon live, error tooltip live; red icon / OK tooltip / reduce-animation pending | icon class colour measured exactly `(200,136,0)` = `#c88800` (`crop-icon-hover.png`); error-state tooltip captured live: `Key expired or invalid` (`s11-022-recover-try1-crop.png`) |
+| 4 | Status row reflow | **PASS** — fixed after phase 2: hint wraps to 2 line boxes (216 × 34 px), popup width delta 0 px; real-session + fresh-process A/B | `s11-021-401-live-crop.png` (original ellipsized state), `line4-fix/s11-l4-fixed-long-hint-crop.png` (real session, wrapped), `line4-fix/real-session-summary.txt`, `line4-fix/measure.log` + `seam-assert.log` — numbers in the addendum |
+| 5 | Thinner bars | **PASS** | live fills measured **7 px** tall (`s11-015-…`, pixel rows 88–94 blue, 123–129 amber); S6's measured pair `s6-popup-thin.png` vs `s6-popup-reconstructed-v030.png` (17 px) |
+| 6 | Six states | **PARTIAL** — ok, expired key, no key live; rate-limited, entitlement, network error pending | ok: `s11-011`; expired key (live 401): `s11-021-401-live-crop.png`; no key (`api-key=''` + `key-auto-detect=false`): `s11-024-no-key-state-crop.png`; restore: `s11-025` |
+| 7 | Waiting-row capture | **PENDING** — needs the human's Sign-in click | prefs window open and idle: `s11-010-prefs-idle.png` (`Not signed in`, button `Sign in with OpenCode…`) |
+| 8 | Self-write filter live check | **PENDING** — depends on line 7 | — |
+| 9 | Offline | **PASS** | real outage observed 13:40:30 → 13:43:50: `offline/s11-080-offline-popup.png` (+`-crop.png`) = `Network error` / `Showing last data` with the cached bars unchanged; backoff growth in `offline/s11-081-backoff-growth.log` (`failures 1→2`, `nextDelayMs 300000→600000`); recovery `offline/s11-082-recovered{.png,-crop.png}` (`ok`/`auth-json`, row gone, icon amber). States in `offline/s11-08{0,1,2}-state.txt`; timeline `offline/watch.log` |
+| 10 | LG teardown | **PARTIAL** — CLI half done, LG actor half pending | `teardown/panel-after-disable-crop.png` (icon gone), `teardown/panel-after-enable-crop.png` (icon back), `teardown/errors-{before,after-disable,after-enable}.txt` = `(@as [],)` each; journal shows only the enable/disable lifecycle pair |
+| 11 | Wayland session / X11 record | **PASS (recorded)** | this session: `XDG_SESSION_TYPE=wayland`, shell 51.2, `DISPLAY=:0`; X11: **audit-only** (S10; X11 sessions removed in 50) |
+
+Ticked in the list above: 1, 5, 11. Unticked lines are enumerated with their
+exact missing evidence in the table — none of them is a code or plan defect,
+all are blocked on the phase-2 human actions below (the plan's own design: this
+is the sprint's interactive task). *(Phase-1 snapshot: lines 2, 3, 4, 6–10 were
+ticked in phase 2; line 4 needed the fix in the addendum at the end of this
+section — the final tally there is 11/11.)*
+
+#### Live-operation ledger (as of phase 1)
+
+| Op | What | Time | Requests | Notes |
+|---|---|---|---|---|
+| 1/2 | Live 401: `api-key='dummy-invalid-key-m4'` while the popup was open, then restore `api-key=''` | 12:29:41 → 12:31:33 | 1 usage GET (401) + 1 restore GET (product-triggered) | row `Key expired or invalid` / `Create a new key in the OpenCode C…` captured; key literal is safe by construction and appears 0× in the journal |
+| 2/2 | Device-flow start (waiting-row capture) | — | — | **not yet spent** — needs the human's click; the flow's bounded token poll counts as part of this op |
+
+Other traffic in this window is product traffic, not scripted: the extension's
+own 5-min poll, the popup-open refresh, and the re-enable after the teardown
+check (each is the product reacting to a user action, no extra scripted
+requests). No fixture, no `client-live-test.js`.
+
+#### Settings / data state at end of phase 1
+
+`show-consumption true`, `key-auto-detect true`, `polling-interval 300`,
+`api-key ''`, `oauth-access-token ''`, `oauth-refresh-token ''`,
+`oauth-expires-at int64 0` — byte-identical to the pre-task snapshot
+(`s11-settings-before.txt`); the extension is enabled and showing live data
+(`s11-030-live-ok-final.png`). The prefs window from line 7's setup is still
+open.
+
+#### Redaction sweep (phase 1)
+
+`redact-sweep.sh` (in-memory, counts only): 6 credential patterns
+(`Bearer …`, `sk-…`, `oc_…`, `gsk_…`, `"api_key": "…"`,
+`oauth-*-token '…'`) over every `.log`/`.txt`/`.js`/`.sh` evidence file and
+over the shell journal since 12:20 → **evidence_hits=0, journal_hits=0**;
+`dummy-invalid-key-m4` appears in exactly one evidence file (the ledger, by
+construction) and **0× in the journal** (`redaction-sweep-phase1.txt`).
+
+#### Observations for the planner (no code changed in S11)
+
+1. **Status-row hint ellipsized instead of wrapping for the live expired-key
+   hint.** With the popup at its live width (~365 px) the hint label is capped
+   at `18em` (S5's CSS) and renders `Create a new key in the OpenCode C…` —
+   one line with a Pango ellipsis, not two lines. S5's harness measured the
+   *longer* legacy hint wrapping to 2 line boxes, so the cap is honoured; the
+   difference is the allocated row height in a bars-visible popup. It does meet
+   S5's acceptance ("hint below the primary, ≤ 2 line boxes, popup not wider"),
+   but a user reading "Create a new key in the OpenCode C…" loses the last word.
+   **Not fixed here** (S11 touches no code): needs a decision — either accept
+   the ellipsis or give the hint row a minimum height / `ellipsize: NONE`.
+   Flagged for the sprint planner; the phase-2 LG render will measure
+   `hint.get_transformed_size()`, `clutter_text.ellipsize` and the menu width to
+   turn this into a numeric report. **→ Fixed in the "S11 line 4 — fixed"
+   addendum at the end of this section.**
+2. **Prefs polling subtitle is stale:** `Polling interval (seconds)` still says
+   "Minimum 60 seconds (1 minute). Takes effect in a later milestone." — polling
+   has been live since M2 and now also drives the S9 backoff. A one-line string
+   fix, but `prefs.js` strings belong to a planned task, so it is reported, not
+   changed.
+3. **The portal is the only screenshot path that works without unsafe mode** on
+   this compositor (grim unsupported, shell Screenshot D-Bus caller-restricted).
+   Worth a research note for later interactive tasks: screenshots are possible
+   pre-unsafe-mode, panel/menu interaction is not.
+4. **The extension icon is `utilities-system-monitor-symbolic` rendered as the
+   Adwaita pulse-in-a-rounded-square** at the left edge of the right panel
+   cluster (immediately left of the "Updates Available" pill); its threshold
+   colour reads exactly `#c88800` at 75 % monthly consumption. Useful anchor for
+   the human's hover step.
+
+#### S11 phase 2 — Looking Glass + human-in-the-loop evidence (2026-12-11, 12:45–13:00)
+
+**Unsafe mode:** enabled by the human exactly as risk 11 prescribes
+(`Alt+F2` → `lg` → `global.context.unsafe_mode = true`); verified from outside
+with `gdbus … Eval '1+1'` → `(true, '2')`. Every render below ran inside the
+**real** 51.2 Wayland session through
+`Main.panel.statusArea['opencode-limits@malyshevio.github.io']._renderUsage(...)` /
+`_renderError(...)` — the same seams S2–S9 harnesses use, but on the live
+shell. After the seam work the genuine model was restored from a snapshot taken
+before the first render (`_renderUsage(savedModel, savedSource)`), so the
+panel ended on real data (`s11-030-live-ok-final.png`, `state ok / auth-json`);
+the S5-note-4 caveat applies (a seam restore reports source `none`; the next
+real poll restores the true source label — no extra request was spent on it).
+
+**Line 2 — thresholds (LG output, verbatim):**
+
+```
+_renderUsage({rolling 65 ok, weekly 75 ok, monthly 95 ok})
+  fills   ["width: 6.5em","width: 7.5em","width: 9.5em"]
+  classes ["…bar-fill …status-ok",
+           "…bar-fill …status-ok …bar-fill-warn",
+           "…bar-fill …status-ok …bar-fill-crit"]
+  suffixes ["65% used","75% used","95% used"]
+  icon    "system-status-icon opencode-limits-icon-crit"
+_renderUsage({rolling 10 ok, weekly 20 ok, monthly 5 rate-limited})
+  fills   ["width: 1em","width: 2em","width: 0.5em"]
+  classes [ok, ok, "…bar-fill …status-limited …bar-fill-crit"]
+  icon    "system-status-icon opencode-limits-icon-crit"
+```
+Screenshots `s11-050-lg-thresholds-65-75-95{.png,-crop.png}` (blue/amber/red in
+one popup), `s11-051-lg-rate-limited{.png,-crop.png}` (5 % monthly red).
+Live colours sampled independently: monthly fill `(200,136,0)`; the crit render
+paints the icon `(192,28,40)` (`s11-050-icon-crit.png`).
+
+**Line 3 — icon + tooltip (real session):**
+
+- Amber icon on live data: sampled `(200,136,0)` = `#c88800` at 75 % monthly —
+  `crop-icon-hover.png`; red icon at the 95 % seam render —
+  `s11-050-icon-crit.png`; red icon for `rate-limited` 5 % —
+  `s11-051-icon-crit-ratelimited.png`.
+- **Human hover captured.** The human hovered the panel icon; the extension's
+  tooltip state was read immediately afterwards (pointer already moved away,
+  `hover:false`): `tooltipVisible:false`, but `tooltipText` was already
+  computed, i.e. the hover had shown it. Re-armed through the product's own
+  hover seam for the screenshot:
+  `s11-041-tooltip-ok-state.png` / `-crop.png`, verbatim text
+  **`Tightest limit — Monthly: 75% used · resets in 2d 1h · Dec 13, 2026, 2:14 PM`**
+  (pinned decision-5 form + `Intl` absolute time), opacity 255, position
+  `[1709,32]` directly under the button (`buttonExtents 1898,0,57,26`).
+  Error-state tooltip already captured live: `Key expired or invalid`
+  (`s11-022-recover-try1-crop.png`).
+- **Reduce animation** — the real key `org.gnome.desktop.interface
+  enable-animations` was flipped (and restored to `true`, its prior value) and
+  the show path probed synchronously:
+  gate `true` → `opacityRightAfterShow 0`, `hasOpacityTransition true`;
+  gate `false` → `opacityRightAfterShow 255`, `hasOpacityTransition false`;
+  restored gate `true` → transition again. Screenshots
+  `s11-057-tooltip-ok-anim-on.png`, `s11-058-tooltip-ok-anim-off.png`.
+
+**Line 6 — six states.** Live: ok (`s11-011`), expired key via the live 401
+(`s11-021-401-live-crop.png`), no key configured
+(`s11-024-no-key-state-crop.png`). Seam (as the plan expects): rate-limited
+(`s11-051`), entitlement `OpenCode Go subscription required`
+(`s11-052-lg-entitlement-clean{.png,-crop.png}`, hint `''` so the hint row is
+hidden, `itemCount 6`), network error `Network error` / `Showing last data`
+with the cached bars kept byte-identical (`s11-056-lg-network-error{.png,-crop.png}`).
+
+**Line 7 — waiting-row capture (live op 2/2), first live screenshot of it:**
+
+`s11-040-waiting-row.png` (+ `-prefs.png`), captured at 12:47:46 while the flow
+waited for browser approval: account row subtitle
+**`Waiting for browser…`** and **`Approval code: VNPT-XCWW`**, the sign-in
+button insensitive, browser page open. The window was then closed mid-flow
+(cancel) — the close is the cancel, no approval ever happened.
+After the cancel: `api-key ''`, `oauth-access-token ''`, `oauth-refresh-token
+''`, `oauth-expires-at int64 0` (`teardown/line7-8-tokens-after-cancel.txt`), and
+reopening prefs shows the row back at **`Not signed in`** with the button
+enabled (`s11-060-prefs-account-row.png`). **No tokens were written.**
+
+**Line 8 — self-write filter, observation after the cancel:** with the flow
+cancelled and nothing written, the next popup open rendered the normal
+`ok`/`auth-json` live data (no `auth-expired`, no `No API key configured`,
+no ghost waiting state) — `state {kind:'ok', source:'auth-json'}` read from the
+real indicator at 12:52 and again after the teardown cycle. The manager's own
+wipe path itself (the case decision 8 names) is not re-triggered because no
+write occurred; the external-sign-out variant would need a live 401 on a
+session (beyond the 2-op ledger) and stays harness-proven by sprint-003 S7
+phase E ("still `auth-expired` 2 s later"). **No code change.**
+
+**Line 10 — Looking-Glass teardown (verbatim, `teardown/lg-teardown.log`):**
+
+```
+before disable  {indicatorPresent:true,  tooltipsInUiGroup:1, strayUiGroup:["opencode-limits-tooltip"]}
+after disable   {indicatorPresent:false, tooltipsInUiGroup:0, strayUiGroup:[]}
+                GetExtensionErrors -> (@as [],)
+after enable    {indicatorPresent:true,  tooltipsInUiGroup:1, strayUiGroup:["opencode-limits-tooltip"]}
+                GetExtensionErrors -> (@as [],)
+```
+Panel screenshots before/after disable (`teardown/panel-after-disable-crop.png`,
+`teardown/panel-after-enable-crop.png` — the amber gauge icon disappears and
+returns). Journal around the cycle contains only the two `[OpenCode Limits]
+… disabled/enabled` lifecycle lines; **0 JS ERROR**.
+
+**Line 4 — measured, and it does NOT fully pass: the hint ellipsizes instead
+of wrapping.** LG read of the legacy-account render
+(`_renderError('auth-expired','account-json')`), taken twice (before and after
+the main run) with identical numbers:
+
+```
+primary "Key expired or invalid"            primaryPos [1933,44]
+hint    "Legacy OpenCode login key expired — create a new key"
+        hintPos [1933,66]        <- below the primary  OK
+        hintSize [216,17]        <- ONE line box, not 2
+        lineWrap true            ellipsize 3 (Pango.EllipsizeMode.END)
+        natural width [1,216]    max-width 216 (CSS 18em)
+        preferred height at width 216 = [17,34]   <- the text *would* need 34 (2 lines)
+        menuWidth 359   rowW 345
+short-hint render (`_renderError('none','none')`): menuWidth 359  <- equal, no widening
+```
+
+So two of the three criteria hold (hint below the primary; popup width 359 px
+== the short-hint width, delta **0 px**) and the third does not: the label is
+**ellipsized on one line** (`Legacy OpenCode login key expired …`) instead of
+wrapping. Root cause, proven by a harness-only runtime probe (restored
+immediately): with `ellipsize = NONE` the same label's *minimum* preferred
+height at width 216 becomes 34 px (2 lines); with the shipped
+`ellipsize = END` it stays 17 px, so the row allocates one line and Pango
+ellipsizes the overflow. S5's harness saw 2 lines most plausibly because its
+error-state popup was 233 px wide (row content narrower than the 216 px cap, so
+the height request was made at a narrower width — consistent with the measured
+`preferred height at width 216 = 34`); in the **real** popup — bars visible,
+359 px — the row is wider than the cap and the height request is 17 px. Screenshots:
+`s11-053-lg-long-hint{.png,-crop.png}`, `s11-053b-long-hint-final{-crop.png}`,
+short-hint pair `s11-055-lg-short-hint-none{-crop.png}`, and the ellipsize-off
+probe `s11-054-long-hint-ellipsize-off-crop.png` (clipped, not wrapped —
+the row keeps 17 px, so this is not a one-property fix).
+
+**Blocker filed for line 4 (no code touched in S11):** the hint row needs to
+allocate the wrapped height — e.g. set `ellipsize: NONE` **and** give the hint
+label/row a minimum height that follows the wrapped line count, or drop
+`x_expand` so the label keeps its capped natural size and the row asks for the
+height at the capped width. Until that is decided by the planner, the user sees
+a truncated hint (`Create a new key in the OpenCode C…`,
+`Legacy OpenCode login key expired …`) in every wide popup — cosmetic but
+exactly the class of defect S5 was meant to remove.
+
+**Journal note (recorded, not attributed):** during the human's sign-in window
+(12:45:09–12:47:10, *before* any seam render) the shell logged one
+"Over 50 separate fragment shaders" pair, eight
+`clutter_actor_add_child: assertion 'child->priv->parent == NULL' failed`
+lines and one "Error in size change accounting". The same "size change
+accounting" line already appears at **12:18:44**, before the S11 re-login and
+before any M4 interactive work, so this family is pre-existing on this machine;
+none of the lines names the extension, all lifecycle lines are the extension's
+own two, and `JS ERROR` count over the whole session is **0**. No seam render,
+tooltip show/hide or teardown produced a new line (checked after each phase).
+
+**Live-operation ledger — final: 2/2 used.**
+
+| Op | What | Time | Result |
+|---|---|---|---|
+| 1/2 | live 401 with `api-key='dummy-invalid-key-m4'` → capture → restore `''` | 12:29:41 → 12:31:33 | `Key expired or invalid` + hint captured; 1 usage GET (401) + 1 product-triggered restore GET |
+| 2/2 | device-flow start via the prefs button → waiting row → cancel | clicked before 12:47:46 (capture), window closed before 12:52 | waiting row captured; zero tokens written; bounded token poll = part of this op |
+
+Everything else in this task was seam renders, settings edits, portal
+screenshots and CLI enable/disable — **no further requests to `opencode.ai`**.
+
+**Line 9 (offline) is the only matrix line still pending** — it needs the human
+to cut the network (airplane mode / Wi-Fi off) while the popup is opened, and
+is being run next; the ledger is unaffected by it.
+
+#### S11 line 9 — offline + recovery (2026-12-11, 13:38–13:44)
+
+Run after the previous S11 session was cancelled mid-task; the watcher was
+rebuilt (the old one died with that session) and driven **only** by the
+extension's own state — no connectivity probes, no seam renders. The only
+network traffic was the product's popup-open refresh and its normal poll.
+
+**Timeline (`offline/watch.log`, verbatim states in `offline/s11-08?-state.txt`):**
+
+| Time | Event | State read from the live indicator |
+|---|---|---|
+| 13:38:36 | watcher start, online | `kind=ok src=auth-json failures=0 nextDelayMs=300000 fetchCount=12` |
+| 13:39:14 | popup-open refresh (200) | `ok`, bars `1% / 52% / 76% used`, `fetchCount=13` |
+| 13:40:30 | network already down; the popup-open refresh fails (fetched at 13:40:30.7) | `kind=network-error src=auth-json failures=1 nextDelayMs=300000`, `statusVisible=true hintRowVisible=true`, primary `Network error`, hint `Showing last data`, bars **unchanged** `1% / 52% / 76% used`, `fetchCount=14` |
+| 13:42:54 | second failing refresh | `failures=2 nextDelayMs=600000 nextPollInMs=547037`, row still shown, `fetchCount=15` |
+| ~13:43:40 | human restored the network | — |
+| 13:43:50 | next popup-open refresh (200) | `kind=ok src=auth-json failures=0 nextDelayMs=300000`, status row hidden, live suffixes/countdowns, icon amber `opencode-limits-icon-warn`, `fetchCount=16` |
+
+**Backoff mirrors:** `_consecutiveFailures` 0 → 1 → 2 → 0 and
+`_nextPollDelayMs` 300000 → 300000 → 600000 → 300000 ms, i.e. the first failure
+keeps the base 5-min interval and the second doubles it
+(`min(base × 2^(f-1), 30 min)`, `BACKOFF_MAX_MS` not reached in a 2-failure
+outage). Recovery came through the product's popup-open refresh — allowed
+during backoff by decision 10 — so the popup corrected itself on the first
+refresh after the link returned (failing read 13:43:22, successful read
+13:43:50) instead of waiting out the armed 10-min timer.
+
+**Screenshots:** `offline/s11-080-offline-popup.png` (+ `-crop.png`) is the
+visible offline popup: red `Network error` primary, grey `Showing last data`
+hint beneath it, the three cached bars still drawn with their live fills, and
+the `Preferences` row. `offline/s11-081-offline-backoff-growth.png` is the same
+row 30 s later (proof it persists); the growth itself is in
+`offline/s11-081-backoff-growth.log` because the growth-triggering open landed
+inside the 60 s throttle and did not fetch. `offline/s11-082-recovered.png`
+(+ `-crop.png`) is the recovered popup: no status row, live `1% / 52% / 76%
+used` and countdowns, amber icon. `offline/s11-080-offline-network-error.png`
+is **state-only evidence** — the portal shot fired after the popup had closed,
+so that frame has no popup in it; its state file
+(`offline/s11-080-state.txt`, 13:40:31) still proves the row was rendering.
+
+**Which branch of the plan's wording:** `Showing last data` (cached model
+present), not `Will retry automatically` — the plan allows either; the cached
+bars stayed byte-identical in suffixes during the outage.
+
+**Live-operation ledger: unchanged at 2/2.** The two failing refreshes never
+reached `opencode.ai` (transport failure inside the extension), and the
+recovery fetch is an ordinary product poll — no scripted request to the API, no
+extra service-side operation.
+
+**Hygiene after the run:** `redact-sweep.sh` → `evidence_hits=0 journal_hits=0`
+(dummy literal still 1 evidence file / 0 journal lines); `JS ERROR` count over
+the session **0**; settings unchanged — `show-consumption true`,
+`key-auto-detect true`, `polling-interval 300`, `api-key ''`, OAuth tokens
+`''` / `oauth-expires-at int64 0`. No repo file was touched by this line.
+
+**Final matrix tally: 11 of 11 lines ticked; line 4 was fixed after phase 2
+(see the addendum below).**
+
+#### S11 line 4 — fixed (2026-12-11, after phase 2)
+
+**Status: fixed and verified; one file changed — `extension/extension.js` (no
+CSS change).** The S5 cap decision (18em) stands; the defect was the height
+request, not the cap.
+
+**What was wrong, Pango/Clutter-wise.** The hint label was created with
+`x_expand: true`. In the horizontal `St.BoxLayout` of the menu row, an expanding
+child is asked for its preferred height at the **expanded** row width — in the
+real bars-visible popup, 345 px, i.e. wider than the 216 px (18em) cap. At that
+width Pango lays the 52-char legacy hint out on one line, so the row's height
+request is one line (17 px). Pango then renders the label at its allocated
+`max-width` of 216 px, where the text needs two lines, and `ellipsize = END`
+truncates the second line into the 17 px box: `Legacy OpenCode login key
+expired …`. S5's harness saw 2 lines only because its error-state popup was
+233 px wide (row ≈ 219 px, barely above the cap), so the height request was made
+at a width where the text still wrapped — exactly the "difference is the
+allocated row height" suspicion in the blocker. With `ellipsize = NONE` the
+minimum height request becomes 34 px but at the *expanded* width the row still
+allocates one line, so the two-line text is clipped (the phase-2 probe).
+
+**What fixed it — candidate (b), drop `x_expand`.** Without expansion the box
+distributes the row's natural widths first and asks the label for its height at
+its natural, `max-width`-capped width (216 px). The two-line request is then
+34 px, the row allocates 39 px (34 + the 0.4em bottom padding), and the full
+text fits — no word lost. Longer hints keep growing: the row follows the
+wrapped line count, so a 3-line or 9-line future hint allocates 3 or 9 line
+boxes instead of clipping. `ellipsize` stays `END` on purpose: it is now inert
+for normal hints and remains the graceful degradation if the popup is ever too
+short for the wrapped height. A fixed `min-height: 2 lines` was rejected — it
+would clip a 3-line hint — and `ellipsize = NONE` alone was already disproven
+above. `x_align: START` is unchanged, so the label still starts at the same
+place; the row stays `reactive: false`.
+
+**Real-session before/after (GNOME Shell 51.2, Wayland, live cached bars):**
+
+| Measurement | Before (x_expand: true — S11 phase 2 + reproduced) | After (fix value on the live widget) |
+|---|---|---|
+| hint allocation | `216 × 17` — one line box | `216 × 34` — **two line boxes** |
+| Pango layout | `lineCount 1`, `is_ellipsized() = true`, text `Legacy OpenCode login key expired …` | `lineCount 2` (38 + 16 chars), `is_ellipsized() = false`, full text |
+| hint row height | 22 px (17 + padding) | 39 px (34 + padding) |
+| menu (popup) width, long hint | 359 px | **359 px** |
+| menu width, short hint | 359 px | **359 px → delta 0 px** |
+| below primary / same x | `[1931,66]` vs `[1931,44]` | `[1931,66]` vs `[1931,44]` |
+| strings, itemCount | exact strings, 6 | **byte-identical**, 6 |
+| icon / tooltip (S3) | theme-color icon, tooltip repeats primary | theme-color icon, tooltip `Key expired or invalid` |
+
+Screenshot `line4-fix/s11-l4-fixed-long-hint-crop.png` shows the real popup:
+primary row, then `Legacy OpenCode login key expired —` / `create a new key` on
+two lines, the three bars unchanged. The live widget carried the fix value
+because the session's ESM cache keeps the old module until the next shell start;
+the file itself was loaded in a fresh shell process (below). No re-login was
+taken. During the run the extension was found runtime-disabled (settings still
+enabled, `GetExtensionErrors (@as [],)`) and was re-enabled with
+`./scripts/reload.sh`; the module cache is unchanged. The session was left
+enabled, `ok` / `auth-json`, menu closed, settings untouched.
+
+**Fresh-process A/B (the file on disk, one headless GNOME Shell 51.2,
+`--unsafe-mode`, isolated keyfile GSettings backend, no network):**
+
+| Arm | hint box | line boxes | ellipsized | row | menu width |
+|---|---|---|---|---|---|
+| CONTROL `x_expand: true`, wide popup (367 px, cached bars), long hint while open | `216 × 17` | 1 | **true** | 22 | 367 |
+| FIXED `x_expand: false`, same scenario | `216 × 34` | **2** | false | 39 | 367 |
+| FIXED, 9-line synthetic hint | `216 × 153` | 9 | false | 158 | **367 (unchanged)** |
+| FIXED, narrow popup (233 px, zeroed bars) | `216 × 34` | 2 | false | 39 | 233 = short-hint 233 |
+| FIXED, normal flow (hint set while closed, popup reopened) | `216 × 34` | 2 | false | 39 | 367 |
+
+The control reproduces the real-session number exactly at the real-session
+width class; the 367 vs 359 px difference is only the seam model's countdown
+strings. The narrow 233 px run matches S5's harness width and passes there too.
+
+**Verification (all green):**
+
+1. **S5's three criteria re-proven:** hint below the primary and left-aligned
+   with it; `216 × 34` = 2 line boxes with the exact legacy string; menu width
+   equal to the short-hint popup (delta **0 px**, real 359/359 and fresh
+   233/233 + 367/367).
+2. **S5 seam assertions byte-identical:** the 8 error rows + 2 restores
+   re-rendered through `_renderError`/`_renderUsage` — exact strings (em dash
+   included), `itemCount 6`, indexes 0/1, zeroed bars on no-cache
+   (`width: 0em` / `–` / `–`), kept bars on the cached row, `entitlement` /
+   `bad-payload` hiding the hint row, restores hiding both rows with
+   byte-identical fills/suffixes/countdowns. **112 checks PASS, 0 FAIL**
+   (`line4-fix/seam-assert.log`; the countdown strings vary with the clock, the
+   within-run restore comparison is byte-identical).
+3. **S3 agreement:** error icon has no threshold modifier and the tooltip
+   repeats the primary label; the ok render restores the warn icon and the
+   pinned tooltip text; primary/hint share x and the hint is 22 px below.
+4. **Regression:** six `gjs -m` suites (`usage`, `keys`, `oauth`,
+   `oauth-manager`, `signin`, `prefs-account`) → `ALL PASS`;
+   `node --check` on `extension.js`, `prefs.js` and `lib/*.js`; schema strict
+   compile; `./scripts/pack.sh` → `OK: zip audit passed`; headless shell log
+   `JS ERROR` 0 and no CSS parse warnings; **5× teardown torture** clean
+   (every post-disable: indicator absent, `tooltipsInUiGroup 0`,
+   `strayUiGroup []`, `timerId`/`settings`/`client`/`cancellable`/`indicator`/
+   `menuOpenId`/`hoverId`/`tooltip`/`lastModel` all `null`,
+   `GetExtensionErrors (@as [],)`; every re-enable: indicator back, timer set,
+   errors empty).
+5. **Redaction:** 6 credential patterns over 73 evidence files + the shell
+   journal since 13:50 → `evidence_hits=0 journal_hits=0`; the only file
+   matching the search literal is the sweep script itself. Settings untouched:
+   `show-consumption true`, `key-auto-detect true`, `polling-interval 300`,
+   `api-key ''`, OAuth tokens empty, `oauth-expires-at int64 0`.
+6. **Live operations:** none scripted — no request to `opencode.ai` was issued
+   by the fix work. The only traffic was the ordinary product refresh after the
+   `reload.sh` re-enable (S11's ledger convention counts product polls, not
+   scripted ops), and the popup-open refresh was throttled off during every
+   measurement.
+
+**Evidence:** `/tmp/opencode/m4-s11/line4-fix/` (`real-session-summary.txt`,
+`live-*-raw.txt`, `measure.log`, `summary.txt`, `seam-assert.log`,
+`torture.log`, `gjs-suites.log`, `pack.log`, `redaction-sweep.txt`, the
+screenshot + crop, and the harness scripts; `/tmp/opencode/l4/` keeps the raw
+run). Scripts stay in `/tmp` (never in `scripts/`).

@@ -946,12 +946,20 @@ export default class OpenCodeLimitsExtension extends Extension {
         // The hint gets its own row so it can never push the primary label
         // sideways. It wraps at the class's width cap instead of widening the
         // popup (sprint-002 S5 note c: the side-by-side row did widen it).
+        //
+        // The label must NOT expand horizontally (sprint-004 S11 line 4): an
+        // expanding child is asked for its height at the expanded row width
+        // (345 px in the real popup), which is wider than the 18em cap, so the
+        // height request is one line and the row allocates 17 px — then Pango
+        // ellipsizes the rendered two-line text. Keeping the natural
+        // (max-width-capped) width makes the row ask for the height at 216 px,
+        // so it allocates every wrapped line box: 34 px for the legacy hint,
+        // more for longer hints.
         const hintRow = new PopupMenu.PopupBaseMenuItem({reactive: false});
         hintRow.add_style_class_name('opencode-limits-status-row-hint-row');
         const hint = new St.Label({
             text: '',
             style_class: 'opencode-limits-status-row-hint',
-            x_expand: true,
             x_align: Clutter.ActorAlign.START,
         });
         hint.clutter_text.line_wrap = true;
