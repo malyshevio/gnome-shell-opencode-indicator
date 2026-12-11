@@ -714,17 +714,36 @@ Consumes the S5 release zip.
 
 **Acceptance criteria:**
 
-- [ ] The full sequence of note 2 passes in one run: install → enable →
+- [x] The full sequence of note 2 passes in one run: install → enable →
       `GetExtensionErrors` `(@as [],)` → popup/`none` state present → disable
-      clean → uninstall leaves no directory.
-- [ ] Real dconf guard: `enabled-extensions` and the 7 keys restored
+      clean → uninstall leaves no directory. — verified: one run,
+      `INNER-PASS=60 INNER-FAILS=0`, `OUTER 26/26`, `M5-S7-ALL-PASS`
+      (`/tmp/opencode/m5-s7/harness-run.log`); install printed the uuid, 11/11
+      zip files installed byte-identically, `gschemas.compiled` compiled at
+      install, CLI enable, state `none`, 6 menu items, actor sweep `[]`,
+      uninstall → dir gone.
+- [x] Real dconf guard: `enabled-extensions` and the 7 keys restored
       `UNCHANGED`; the dev symlink at `~/.local/share/gnome-shell/extensions/`
-      is intact and untouched.
-- [ ] Zero `opencode.ai` strings and zero key material in the harness logs
+      is intact and untouched. — verified: real snapshot (7 keys +
+      `enabled-extensions` + symlink lstat/readlink) **byte-identical**
+      (`cmp`), real dconf db sha256 unchanged
+      `f50448bd…` before/after, no stray db in `~/.config/dconf`, symlink →
+      `…/extension` with 4 top-level files + 5 `lib/` modules, repo manifest
+      (59 files) byte-identical.
+- [x] Zero `opencode.ai` strings and zero key material in the harness logs
       (redaction-safe count = 0); zero live `opencode.ai` traffic (the
-      isolated profile has no credentials — the extension cannot fetch).
-- [ ] The transcript is pasted into "Coder feedback" (commands + assert
-      output).
+      isolated profile has no credentials — the extension cannot fetch). —
+      verified: 0 product-endpoint strings / 0 endpoint URLs in every
+      artifact; credential sweep (7 shape patterns + 6 exact values read
+      in-memory from the real key files) over 232 files → `shape_hits=0
+      exact_hits=0`; no network at all: the whole run is inside
+      `bwrap --unshare-net` (`netns-device-names: lo`, empty
+      `/proc/net/route`, egress negative control `blocked`), plus
+      `fetchCount=0` and state `none`.
+- [x] The transcript is pasted into "Coder feedback" (commands + assert
+      output). — verified: see "S7 — Fresh-profile install smoke" below
+      (smoke table + isolation proof + findings); full log at
+      `/tmp/opencode/m5-s7/harness-run.log`.
 
 **Verification (runnable):** the note-2 sequence as one script under
 `/tmp/opencode/m5-s7/` (A9 wrapper); assert script prints `M5-S7-ALL-PASS`.
@@ -2075,3 +2094,228 @@ requests**, zero key material touched.
 - **Nothing blocked, nothing skipped:** all S6 acceptance boxes are ticked above;
   the checklist is ready to be quoted in the submission (S8). Next in order:
   **S7** (fresh-profile install smoke of the S5 zip).
+
+### S7 — Fresh-profile install smoke (dconf-safe harness) — ✅ done (verified 2026-12-11)
+
+**Status: the S5 release artifact installs, enables, renders the no-key state,
+tears down cleanly and uninstalls inside a throwaway profile — with the real
+session's dconf byte-unchanged and zero network at all.** One run:
+`INNER-PASS=60 INNER-FAILS=0`, outer `26/26`, `M5-S7-ALL-PASS`; `dist/` was
+never repacked (release zip sha256 unchanged). No repo file was written by this
+task (repo manifest 59 files byte-identical before/after; only this sprint file
+is edited). No `git` command was run.
+
+Environment: **GNOME Shell 51.2, gnome-extensions 51.2, gjs 1.90.2**, bash
+5.3.20, `jq` 1.8.2, `bubblewrap` 0.12.0. Harness lives entirely in
+`/tmp/opencode/m5-s7/` (`harness.sh` outer, `inner.sh` inside the sandbox,
+`writer.js`, `probes/`).
+
+#### 1. Content-manifest cross-check (R-S5-1: content, not zip bytes)
+
+```
+$ sha256sum dist/opencode-limits@malyshevio.github.io.shell-extension.zip
+769e6732f76155719e9dac8f1d2af87d9049feb1d573bbc639975e542504760e
+$ cat /tmp/opencode/m5-s5/zip-sha256.txt      → 769e6732f761…760e   PASS (same artifact)
+$ diff <(unzip -Z1 "$ZIP") /tmp/opencode/m5-s5/zip-listing.txt        → same (13 entries)
+$ diff <(mkmanifest "$ZIP") <(awk/norm /tmp/opencode/m5-s5/final-manifest.txt)
+                                                                      → same
+```
+
+`mkmanifest` = per-entry `sha256` of `unzip -p <zip> <entry>` (`<dir>` for the
+two directory entries). The 13 entries, all matching the S5 record:
+
+| # | Entry | sha256 (release zip) | == S5 |
+|---|---|---|---|
+| 1 | `metadata.json` | `225ef123a79771efe30102a3cab7866bd9f26c0428aefce5185e0ac4d9b404c6` | ✔ |
+| 2 | `schemas/` | `<dir>` | ✔ |
+| 3 | `schemas/org.gnome.shell.extensions.opencode-limits.gschema.xml` | `4ccd6c06ba4ac2afe85d79a2e2e5692baa63de0bbd3e9aa5e5fb2f0724fb36cf` | ✔ |
+| 4 | `LICENSE` | `3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986` | ✔ |
+| 5 | `lib/` | `<dir>` | ✔ |
+| 6 | `lib/signin.js` | `959cd08b6ca2ebe121436ce86488a74aa134440d923f4afa58013ea542ac7f32` | ✔ |
+| 7 | `lib/client.js` | `13fc6f35bfcf63456b2875f47491ae1fbd78b6f4ef795ff54220c492e9a4b355` | ✔ |
+| 8 | `lib/keys.js` | `db1c9b3143c633ccd9424b7648435659e230ec9257f6ebbcce6476391f29ca16` | ✔ |
+| 9 | `lib/usage.js` | `b297c82db6bc7bd2405f9a0cbbf183ae7cb684e4dddf8394133023e4b5192918` | ✔ |
+| 10 | `lib/oauth.js` | `36764dbf3767e40b54dd1534091d26a0e36cbabc8b487720956cdff10941ab00` | ✔ |
+| 11 | `stylesheet.css` | `918d0aafea64c2ebd7606033f0d2913df3d1ea24b2e82ab9a970e87aa1b54aed` | ✔ |
+| 12 | `prefs.js` | `743282718ca5defee7ebce9c2759bb7086b385d340f239a9c87dd4518b8a1c50` | ✔ |
+| 13 | `extension.js` | `7e053740fa049f98167d450d9adc6c8f07bfb2045f62a8b51f879bbe442514cb` | ✔ |
+
+#### 2. Harness shape (A9 wrapper + a hard network boundary)
+
+```bash
+HOME=/tmp/opencode/m5-s7/home                 # fresh profile: no key files at all
+XDG_DATA_HOME=/tmp/opencode/m5-s7/data        # install target + shell discovery dir
+XDG_CONFIG_HOME=/tmp/opencode/m5-s7/config    # isolated dconf db lives here
+XDG_CACHE_HOME=/tmp/opencode/m5-s7/cache      # required, see D-S7-1
+XDG_STATE_HOME=/tmp/opencode/m5-s7/state
+DCONF_PROFILE=/tmp/opencode/m5-s7/prof/profile      # file content: user-db:m5s7
+# all of the above exported OUTSIDE dbus-run-session; then:
+bwrap --dev-bind / / --unshare-net -- dbus-run-session -- bash /tmp/opencode/m5-s7/inner.sh
+```
+
+`bwrap --unshare-net` puts the **whole run (install + private D-Bus + shell) in
+a network namespace with no egress** — zero `opencode.ai` traffic is a
+structural property, not an inference from "no key". (`unshare -n` is denied
+unprivileged here: `Operation not permitted`; bwrap works — R-S7-2.)
+The real dconf is never reachable: the isolated profile is a file, the db is
+`/tmp/opencode/m5-s7/config/dconf/m5s7`, and every read in the transcript uses
+the isolated env.
+
+#### 3. Smoke transcript (one run; `PASS` lines quoted, noise elided)
+
+| Step | Command / assertion | Result |
+|---|---|---|
+| isolated env | `HOME=$B/home`, `netns-device-names: lo`, `/proc/net/route` header only, auto-detect files **absent**, egress control `blocked` | PASS |
+| install | `gnome-extensions install --force --print-uuid "$ZIP"` (isolated data home) | `install-exit=0`, `uuid-printed=opencode-limits@malyshevio.github.io` |
+| install result | installed dir exists; `schemas/gschemas.compiled` present (install-time compile) | PASS |
+| tree == zip | 11/11 file entries byte-identical to the zip; no installed file outside the zip listing | PASS (`0` mismatches) |
+| isolated settings | one-shot `gjs` writer (`Gio.Settings.sync()`): `api-key=''`, `key-auto-detect=false`, `polling-interval=300`, `show-consumption=true`, oauth trio empty; the **installed schema** served all 7 keys | PASS (7/7) |
+| fresh shell | `gnome-shell --headless --no-x11 --virtual-monitor 1920x1080 --wayland --unsafe-mode` | `shell D-Bus up` PASS |
+| discovery | `gnome-extensions list` contains the uuid; `ListExtensions` `path` is the isolated data home; `enabled=false` before enable | PASS |
+| enable | `gnome-extensions enable opencode-limits@malyshevio.github.io` | exit 0, indicator appeared, `enabled=true`, `enabled-extensions` contains the uuid exactly once |
+| errors | `GetExtensionErrors ['opencode-limits@…']` after enable | `(@as [],)` |
+| popup | Eval inventory (see JSON below) | `state.kind=none`, `fetchCount=0`, `menuItems=6`, `menuOpenWorks=true`, status row `No API key configured` / `Set an API key in Preferences`, 3 bars `–`/`width: 0em`, icon `system-status-icon`, poll armed 300000 ms, timer live |
+| disable | `gnome-extensions disable …` | exit 0 |
+| teardown | Eval post-disable snapshot | indicator gone, all lifetime ids `null`, timer `GONE`, tooltip `GONE`, mirrors null, `rowsLen=0`, `actorSweep=[]`, `ok=true` |
+| errors | `GetExtensionErrors` after disable | `(@as [],)` |
+| uninstall | `gnome-extensions uninstall …` | exit 0, installed dir gone, no leftover uuid dir |
+| logs | shell log | `JS-ERROR=0`, 0 product-endpoint strings, exactly 1 `: enabled` + 1 `: disabled` lifecycle line |
+
+Popup inventory (Eval, base64-decoded):
+
+```json
+{"indicatorPresent":true,"extState":1,"shellVersion":"51.2","session":"wayland",
+ "state":{"kind":"none","source":"none"},"fetchCount":0,"pollInterval":300,
+ "timerId":2129,"timerLive":true,"nextPollDelayMs":300000,"menuItems":6,
+ "menuOpenWorks":true,"menuItemsVisible":6,"menuError":"","statusRowVisible":true,
+ "hintRowVisible":true,"statusPrimary":"No API key configured",
+ "statusHint":"Set an API key in Preferences","barRowCount":3,
+ "suffixes":["–","–","–"],"countdowns":["–","–","–"],
+ "fillStyles":["width: 0em","width: 0em","width: 0em"],
+ "iconClass":"system-status-icon","tooltipPresent":true}
+```
+
+#### 4. Isolation proof — the real dconf was never written
+
+Snapshot = `dconf dump /org/gnome/shell/extensions/opencode-limits/` + `dconf
+read /org/gnome/shell/enabled-extensions` + `gsettings get org.gnome.shell
+enabled-extensions` + `stat`/`readlink` of the dev symlink, taken with the real
+env (`env -u DCONF_PROFILE`) before **and** after the sandboxed run:
+
+```
+PASS real dconf settings snapshot UNCHANGED (byte-identical)     # cmp of real-before.txt / real-after.txt
+real dconf db sha256 UNCHANGED (f50448bd8d2c5db5e3178a793bcced1a3a1258c54014e1b94f01b3911d43554e)
+stray isolated dbs in the real ~/.config/dconf: none
+PASS no isolated db leaked into the real ~/.config/dconf (0)
+PASS real dev symlink still a symlink (yes)
+PASS real dev symlink target (/home/god/github.com/…/extension)
+PASS symlink target has its 4 top-level files (4) / lib/ has 5 modules (5)
+PASS repo tree byte-identical before/after (same)                # 59 files, sha256 manifest
+PASS release zip sha256 unchanged (no repack) (769e6732…)
+PASS isolated dconf db landed in the throwaway config home (yes)
+```
+
+The real snapshot before == after (16 extensions incl.
+`opencode-limits@malyshevio.github.io`, 7 extension keys). `./scripts/install-dev.sh`
+was **not** needed: the symlink was already intact.
+
+#### 5. Zero network + zero key material
+
+```
+netns-device-names: lo
+routes (/proc/net/route): <header only, no default route>
+blocked → PASS netns has no egress (control)
+PASS zero product-endpoint strings across harness artifacts (0)
+PASS zero opencode.ai endpoint URLs in any artifact (no request was built) (0)
+files_scanned=232 shape_patterns=7 exact_credentials=6
+shape_hits=0 exact_hits=0
+hit_files=none
+```
+
+The exact-value half reads the real `auth.json` / `account.json` /
+`service.json` credential fields **in memory** (`key`/`token`/`secret`/
+`password`/`credential` paths, values never printed) and searches every harness
+artifact **and the repo tree** for those bytes: 0 hits. The isolated profile has
+no credentials at all (`api-key` `''`, oauth trio empty, `key-auto-detect=false`,
+and the isolated HOME's OpenCode key files do not exist), so the extension's
+first `resolveKey` returns `none` and `fetchCount` stays 0.
+
+#### 6. `pack.sh` still green (scratch rebuild; `dist/` untouched)
+
+```
+$ (copy repo minus .git/dist → /tmp/opencode/m5-s7/rebuild/repo && ./scripts/pack.sh)
+scratch pack.sh exit=0
+OK: zip audit passed (6 required entries present, nothing unexpected)
+PASS scratch rebuild content-identical to the release zip (per-entry, R-S5-1)
+PASS scratch rebuild ships the same file set
+PASS release dist/ still byte-unchanged after the scratch rebuild (769e6732…)
+```
+
+The rebuild was done in a scratch copy precisely so `dist/` is not rewritten
+(R-S5-1). It also extends the R-S5-1 finding: a fresh pack has the **same
+per-entry hashes and file set** but a different **entry order** (`lib/`
+enumeration), which is why the comparison sorts the manifests.
+
+#### Deviations / findings (reported, not silently absorbed)
+
+- **D-S7-1 (harness extension — isolated HOME, and a `gnome-extensions install`
+  quirk):** the plan specifies only isolated `XDG_DATA_HOME`. On 51.2
+  `gnome-extensions install --force` with `XDG_DATA_HOME` overridden but the
+  **real `HOME`** fails with `Can’t recursively copy directory` (exit 2) — even
+  for a minimal 1 122-byte fixture extension, so it is not this artifact. It
+  succeeds once `HOME` **or** `XDG_CACHE_HOME` is isolated too (with only
+  `XDG_STATE_HOME` isolated it still fails) → the failing copy step is conditioned on the
+  un-redirected cache dir (root cause not established; out of scope);
+  the harness isolates `HOME` + all XDG dirs, which is also a stricter fresh
+  profile. Candidate note for research §6/§7 (R-S7-1).
+- **D-S7-2 (fresh-profile `enabled-extensions` is not empty):** it starts with
+  the distro defaults `user-theme`, `appindicatorsupport`, `drive-menu`,
+  `speedinator` (exactly the A9 warning: "grows distro defaults and is not the
+  check"). The assertion is instead "uuid absent before enable / present
+  exactly once after"; the isolation proof is the real-dconf byte comparison.
+- **D-S7-3 (auto-detect cannot see the real installation):** the isolated HOME
+  has no `~/.local/share/opencode/{auth,account}.json` and no
+  `~/.local/state/opencode/service.json` (asserted `absent`), so the shared-HOME
+  fallback the brief anticipated is not needed; `key-auto-detect=false` is still
+  written in the isolated profile as an explicit belt-and-braces guard.
+- **D-S7-4 (probe detail, not a product finding):** a headless run never hovers,
+  so the tooltip one-shot id is `null` at teardown; the probe treats a `null` id
+  as `GONE` (no source was ever armed). The arm/remove path itself is
+  sprint-004 S12's torture evidence.
+- **D-S7-5 (manifest order):** the S5 artifact's entry order matches the S5
+  record exactly; a *fresh* pack has identical per-entry hashes/file set in a
+  different order (see §6). Comparison sorted; no repack of `dist/`.
+- **D-S7-6 (guard mechanics):** the real-dconf guard is an explicit
+  before/after byte compare (no `EXIT` trap and no restore step — the run
+  proved nothing changed, so there was nothing to restore). The profile file
+  lives at `/tmp/opencode/m5-s7/prof/profile` (content `user-db:m5s7`) instead
+  of the plan's `/tmp/opencode/m5-s7/dconf-profile`; same A9 form.
+- **R-S7-1 (research §6/§7 candidate, planner-owned):** package the D-S7-1
+  install quirk ("redirect `XDG_CACHE_HOME`/`HOME`, not only `XDG_DATA_HOME`")
+  into the harness-hazards list, next to the shared-dconf and
+  `Gio.Settings.sync()` hazards.
+- **R-S7-2 (harness recipe):** hard zero-network mode =
+  `bwrap --dev-bind / / --unshare-net -- dbus-run-session -- …` (the private bus
+  must be *inside* the namespace; `unshare -n` needs privileges here). Note
+  `/sys/class/net` is **not** a netns view in this sandbox (bind-mounted sysfs)
+  — use `/proc/net/dev` and `/proc/net/route`.
+- **R-S7-3 (for S8/S9):** no repack happened between S5 and S7 — the artifact
+  whose sha S5 recorded (`769e6732…`, 56 576 bytes, 13 entries) is the one that
+  passed this smoke. Publish exactly it (and re-pin if anyone repacks).
+- **Scope honesty:** the smoke ran on **GNOME Shell 51.2** only (the dev
+  machine). 45–50 remain covered by the code/API audit (sprint-004 S10), not by
+  a live install smoke — same limitation as the rest of the sprint.
+- **CHANGELOG:** no entry owed — the task adds no user-visible behaviour.
+- **Secrets:** zero key material printed/stored; no `git` commands; `dist/`
+  untouched. Evidence: `/tmp/opencode/m5-s7/{harness.sh,inner.sh,writer.js,
+  probes/,harness-run.log,run.log,shell.log,boot.json,after.json,
+  release-manifest.tsv,real-before.txt,real-after.txt,rebuild/}`.
+
+#### Reported for the planner / S8 / S9
+
+- S7 acceptance is met. Nothing blocked.
+- **S8** publishes `769e6732…` (unchanged since S5; see R-S7-3) with the S6
+  checklist; **S9's** Extension Manager GUI line now has the CLI smoke as its
+  automated half (D-S4-1 still stands: Extension Manager has no local-zip
+  install, so the human GUI check should use the EGO/CLI route or be marked
+  skipped-with-reason as the plan allows).
