@@ -1,0 +1,904 @@
+# Sprint 005 — M5: Release readiness
+
+| Field | Value |
+|---|---|
+| Milestone | M5 (ROADMAP.md — "Release readiness"; two items already done in release commits, see Context) |
+| Sprint | 005 (builds on accepted sprints 001–004, tags v0.1.0–v0.4.0) |
+| Owner | `sprint-planner` (plan) / `coder` (execution) |
+| Created | 2026-12-11 |
+| Status | 🚧 planned — not yet implemented (**all acceptance boxes arrive unchecked; a tick means "verified"** — the sprint-004 S1 note-1 plan-generation defect is fixed by this convention) |
+| Verification verdict | (planner fills at acceptance) |
+
+## Goal
+
+When this sprint is done, the project is **release-ready**: `LICENSE`
+(GPL-3.0-or-later) and per-file license headers are in place; every
+user-visible string is accurate (the stale prefs polling subtitle and the
+hardcoded `pack.sh` "51.1" warning fixed, everything else swept); README
+carries final user docs (install, settings reference, three auth options,
+troubleshooting, uninstall); the EGO review-guidelines checklist is fully
+ticked with evidence; `./scripts/pack.sh` produces the final audited release
+zip (LICENSE included) and that zip survives a dconf-safe fresh-profile
+install smoke; publishing steps are written down ready-to-publish — with
+**nothing actually published** (the human decides at the end).
+
+## Context
+
+### Sources of truth
+
+- `ROADMAP.md` → **M5 scope is authoritative** (the stale-item note below
+  supersedes its two completed lines) + acceptance: "clean zip installs from
+  Extension Manager on a fresh profile; checklist in the sprint file fully
+  ticked; published or ready to publish."
+- EGO review guidelines (fetched 2026-12-11 for this plan):
+  <https://gjs.guide/extensions/review-guidelines/review-guidelines.html>.
+  Findings the tasks rely on (re-verify at upload time — guidelines move):
+  - **Licensing**: derived works MUST be GPL-compatible (`GPL-2.0-or-later`,
+    `GPL-3.0-or-later` OK). The guidelines require compatible *distribution*
+    and attribution for third-party code — they do **not** mandate per-file
+    headers. A repo-level `LICENSE` (full GPL-3.0 text) + a short SPDX header
+    per source file (GNOME convention) therefore suffices; no boilerplate
+    essay per file.
+  - **"Extensions must not be AI-generated"**: AI as a tool is fine; the
+    author must justify and explain every line. Rejection markers: unnecessary
+    code, inconsistent style, imaginary APIs, LLM-prompt comments. → the
+    justification note (S6) leans on the sprint/architecture records.
+  - Lifecycle rules: nothing created before `enable()`; `disable()` destroys
+    every object, disconnects every signal, removes every main-loop source
+    (all sources, even self-removing ones). `run_dispose()` discouraged.
+  - Import rules: no `Gdk`/`Gtk`/`Adw` in the shell process; no
+    `Clutter`/`Meta`/`St`/`Shell` in prefs; no deprecated modules
+    (`ByteArray`, `Lang`, `Mainloop`).
+  - "No excessive logging"; no binaries/executables; scripts in GJS; no
+    telemetry; clipboard must be declared (we don't use it).
+  - `metadata.json`: well-formed, **no unnecessary keys**; uuid form
+    `extension-id@namespace`, namespace **must not** be `gnome.org`
+    (`username.github.io` is explicitly allowed); `shell-version` must be
+    stable releases only (up to one dev release) — **never claim future
+    versions**; `session-modes` **MUST be dropped** when only `user` mode is
+    used.
+  - GSettings: schema id base `org.gnome.shell.extensions`, path base
+    `/org/gnome/shell/extensions`, the XML must be in the zip, filename
+    `<schema-id>.gschema.xml`.
+  - "Don't include unnecessary files" (build scripts, `.po`/`.pot`, unused
+    media) — a reviewer MAY reject clutter.
+  - Legal: no trademarked content without permission (nominative references to
+    "OpenCode" in name/description are a reviewer-judgment risk — see Risks).
+- `docs/research/gnome-shell.md` **§7 Packaging & publishing** (packer facts,
+  all machine-verified): the packer ships only `extension.js`, `metadata.json`,
+  `prefs.js`, `stylesheet*.css`, `schemas/*.gschema.xml` (filtered),
+  `po/`→`locale/`, plus explicit `--extra-source` — **stray files in
+  `extension/` do NOT ship** (⇒ `extension/LICENSE` will not ship without
+  `--extra-source`; S5 probes this); `pack --out-dir` segfaults on a missing
+  dir (`pack.sh` mkdir's it); empty `lib/`/`po/` leak dir entries (guards in
+  `pack.sh`); `schemas/gschemas.compiled` never ships (install compiles);
+  **`gnome-extensions install --force` over the dev symlink EMPTIES the
+  repo's `extension/`** — always `rm -f` the symlink first, restore with
+  `./scripts/install-dev.sh`; `gnome-extensions upload --accept-tos` (Shell
+  49+) uploads to EGO directly. Gotchas 15/16: `shell-version` honesty, UUID
+  namespace. Gotcha 2: fresh installs are discovered at shell startup only.
+- `docs/research/gnome-shell.md` §6 harness hazards + **architecture A9**
+  (mandatory for every harness): one-shot writers call the static
+  `Gio.Settings.sync()`; `DCONF_PROFILE` must be a profile **file** and is set
+  **outside** `dbus-run-session`; snapshot/restore the real
+  `enabled-extensions` and the extension's keys; the isolated profile's
+  `enabled-extensions` grows distro defaults and is not the check; user
+  tokens stay in real dconf behind a snapshot/restore guard.
+- `docs/research/gnome-shell.md` §6/§9 record the **lock-screen fact** for S3:
+  "the locked session re-syncs the key on lock — **GNOME 48+ disables user
+  extensions while locked**" (extensions without `session-modes:
+  unlock-dialog` do not run while locked; `enabled-extensions` is re-synced
+  around lock/unlock). This is the leading hypothesis for the
+  runtime-disabled-while-enabled event.
+- `docs/research/opencode-api.md` — the **three auth ways** for the README:
+  (1) "Sign in with OpenCode" Console **device flow** (RFC 8628 on custom
+  endpoints, fixed public client `opencode-cli`; `docs/planning/architecture.md`
+  A1 — NOT authorization_code+PKCE); (2) auto-detect from a local OpenCode
+  install (`~/.local/share/opencode/auth.json` `opencode-go`, service
+  `GET /api/credential`, legacy `account.json`); (3) manually pasted
+  `oc_sk_` key from <https://opencode.ai/console/account#api-keys>. Resolver
+  priority (A3): **settings key → oauth session → auto-detect**. Endpoint:
+  `GET https://opencode.ai/inference/go/v1/usage`.
+- `docs/sprints/sprint-004.md` feedback — evidence to cite in the EGO
+  checklist: S12's consolidated 5× enable/disable torture (all ids `null`,
+  sources `GONE`, actor sweep `[]`, `GetExtensionErrors (@as [],)` after every
+  disable **and** re-enable); signal inventory **7 connects / 7 disconnects**;
+  the logging inventory (exactly 2 `log.log` lines);
+  `tests/` never ships; deviations A10–A14.
+
+### Verified-done items (ROADMAP M5 text predates these — no tasks created)
+
+1. **Stale plain-pack wording in README/AGENTS** — DONE in commit `95e3ce2`
+   (verified 2026-12-11 in the working tree): README:99–101 says
+   "`./scripts/pack.sh` produces the installable zip … plain
+   `gnome-extensions pack extension/` omits `lib/` since M2 — don't use it";
+   AGENTS.md:61–63 says `./scripts/pack.sh` "must produce an audited,
+   installable zip … plain `gnome-extensions pack extension/` omits `lib/`
+   since M2 and is not sufficient". Both direct to the supported path. ✔
+2. **CHANGELOG.md M4 entries** — DONE in the v0.4.0 release commit (verified
+   2026-12-11): `## [0.4.0] - 2026-12-11` exists with Added / Changed / Fixed /
+   Known limitations entries covering S2–S6/S8/S9. `## [Unreleased]` is back
+   to "(nothing yet)" — correct. ✔
+
+These two lines can be struck from the ROADMAP M5 block by the planner at
+acceptance; **this sprint does not touch them.**
+
+### Scope map (orchestrator brief → tasks)
+
+| # | M5 scope item | Task(s) |
+|---|---|---|
+| 1 | License + per-file headers (EGO practice researched) | S1 |
+| 2 | Strings review (prefs subtitle, pack.sh "51.1", full sweep) | S2 |
+| 3 | README/user docs final | S4 (feeds on S3) |
+| 4 | EGO review-guidelines checklist + AI-justification note | S6 |
+| 5 | Zip/EGO packaging final incl. LICENSE-in-zip + install smoke | S5 (packaging) + S7 (dconf-safe smoke) + S9 (Extension Manager line) |
+| 6 | Line-4 hint fix one-look (real session, post re-login) | S9 (human checklist line) |
+| 7 | Runtime-disabled-while-enabled investigation | S3 |
+| 8 | Publishing prep (do NOT publish) | S8 |
+
+### Facts pinned for this sprint (verified 2026-12-11, working tree)
+
+- Stale string 1 — `extension/prefs.js:88`:
+  `subtitle: 'Minimum 60 seconds (1 minute). Takes effect in a later
+  milestone.'` — false since M2: `changed::polling-interval` re-arms the timer
+  immediately (`extension/extension.js:302` → `this._armTimer()`).
+- Stale string 2 — `scripts/pack.sh` install-hint block:
+  `Note: do not install the zip over the dev symlink: gnome-extensions 51.1
+  empties the symlink target (your checkout!) before replacing the link.` —
+  the "51.1" reads as a version gate (it is not; the behavior was *observed*
+  on 51.1).
+- Logging inventory is exactly two lines:
+  `extension/extension.js:331` and `:422` (`log.log(\`${this.uuid}:
+  enabled/disabled\`)`) — the citation for the "no excessive logging"
+  checklist row.
+- Schema: id `org.gnome.shell.extensions.opencode-limits`, path
+  `/org/gnome/shell/extensions/opencode-limits/`
+  (`extension/schemas/org.gnome.shell.extensions.opencode-limits.gschema.xml`
+  — filename matches the `<schema-id>.gschema.xml` pattern). 7 keys:
+  `api-key` (s), `polling-interval` (i), `key-auto-detect` (b),
+  `show-consumption` (b), `oauth-access-token` (s), `oauth-refresh-token` (s),
+  `oauth-expires-at` (x).
+- `extension/metadata.json` keys today: `uuid`, `name`, `description`,
+  `shell-version` (45–51), `url`, `settings-schema` — all allowed keys, no
+  `session-modes`, no `version`, no `donations`. UUID namespace
+  `malyshevio.github.io` is the guideline-sanctioned `username.github.io`
+  form.
+- No `LICENSE` file exists anywhere in the repo (checked 2026-12-11).
+- No per-file license headers exist anywhere (all files start with a plain
+  descriptive comment or imports).
+
+### Write-set note (recorded exception — not silent scope drift)
+
+`README.md`, `CHANGELOG.md`, `AGENTS.md`, `LICENSE` are **outside the coder's
+default write set** (AGENTS.md: coder owns `extension/**`, `scripts/**`,
+`tests/**`). For M5 the orchestrator's cycle brief explicitly tasks README and
+License work; the exception is recorded here. Per-file headers land in
+`extension/**` (in-set). CHANGELOG entries owed by M5's user-visible changes
+(prefs subtitle) are listed by S2 and applied by the orchestrator at the
+release commit — exactly as the M4 entries were (v0.4.0 precedent). If any of
+this conflicts with the coder's understanding of its write set: **flag in
+"Coder feedback", do not work around it.**
+
+## Tasks
+
+Checkbox convention: the coder marks `- [x]` when done **and verified**, and
+appends blockers to "Coder feedback" at the bottom. Acceptance criteria are
+binary and observable. Each task = one commit (Conventional Commits; suggested
+scopes: `docs`, `prefs`, `scripts`, `sprint`).
+
+Execution order: S1 → S2 (code touches first), then S3 (journal archaeology)
+→ S4 (README folds S3's outcome), then S5 (packaging) → S6 (checklist cites
+S1–S5 evidence) → S7 (install smoke of the S5 zip), then S8 (publishing prep).
+S9 runs in the real session **after the end-of-sprint re-login** (human).
+
+---
+
+### S1 — License: `LICENSE` + per-file SPDX headers
+
+**Target files:** `LICENSE` (new, repo root — write-set note applies),
+`extension/extension.js`, `extension/prefs.js`, `extension/lib/*.js`,
+`extension/stylesheet.css`,
+`extension/schemas/org.gnome.shell.extensions.opencode-limits.gschema.xml`
+
+**Implementation notes:**
+
+1. `LICENSE` at the repo root: the **full GNU GPL v3 text** (this is
+   "GPL-3.0-or-later": the "or later" is expressed by the per-file headers and
+   README wording, the file itself is the v3 text). Source: the distro copy
+   (`/usr/share/common-licenses/GPL-3` or
+   `/usr/share/licenses/common-licenses/GPL-3`) or
+   <https://www.gnu.org/licenses/gpl-3.0.txt>. Do not paraphrase or trim.
+2. Per-file header, **2 lines, top of file** (before existing comments) for
+   each of the 7 JS files:
+
+   ```
+   // Copyright (C) 2026 Ilya Malyshev
+   // SPDX-License-Identifier: GPL-3.0-or-later
+   ```
+
+   `stylesheet.css` gets the same two lines in a `/* … */` block; the schema
+   XML gets them in a `<!-- … -->` block. `metadata.json` is skipped (JSON
+   has no comment syntax; `LICENSE` covers it). `scripts/` and `tests/` are
+   covered by the repo-level `LICENSE` (headers there are optional — do not
+   add them, keep the diff minimal).
+3. The copyright holder line is `Ilya Malyshev` **as the default** (repo
+   owner). If the coder has any doubt, keep this exact value and flag it in
+   "Coder feedback" — the human confirms/corrects before publishing (Risks).
+4. **No other content change** in any touched file (headers only). Existing
+   descriptive comments stay; the SPDX lines go above them.
+
+**Acceptance criteria:**
+
+- [ ] `LICENSE` exists at the repo root, first line `GNU GENERAL PUBLIC
+      LICENSE`, `Version 3` within the first 5 lines, ≥ 600 lines (the full
+      text).
+- [ ] All 9 files listed above contain exactly one
+      `SPDX-License-Identifier: GPL-3.0-or-later` line, and each of the 7 JS
+      files still parses (`node --check`).
+- [ ] `gjs -m tests/usage-test.js` and `gjs -m tests/keys-test.js` still
+      `ALL PASS` (headers must not disturb anything).
+- [ ] `./scripts/pack.sh` still passes its audit.
+
+**Verification (runnable):**
+
+```bash
+cd /home/god/github.com/malyshevio/gnome-shell-opencode-indicator
+head -5 LICENSE && wc -l LICENSE
+grep -L 'SPDX-License-Identifier: GPL-3.0-or-later' \
+  extension/extension.js extension/prefs.js extension/lib/*.js \
+  extension/stylesheet.css extension/schemas/*.gschema.xml \
+  && echo 'FAIL: files without header' || echo HEADERS-OK
+for f in extension/extension.js extension/prefs.js extension/lib/*.js; do node --check "$f" || echo "FAIL $f"; done
+gjs -m tests/usage-test.js && gjs -m tests/keys-test.js
+./scripts/pack.sh | tail -3
+```
+
+**Dev loop:** none needed (text edits) — run the checks directly.
+
+---
+
+### S2 — Strings review: fix the two stale strings + full sweep
+
+**Target files:** `extension/prefs.js` (one subtitle), `scripts/pack.sh`
+(warning text), "Coder feedback" (the sweep table). No popup/error strings
+change (see note 3).
+
+**Implementation notes:**
+
+1. **Pinned fix 1** — `extension/prefs.js:88` subtitle becomes exactly:
+
+   `'Minimum 60 seconds (1 minute). Changes take effect immediately.'`
+
+   Rationale (do not reword further): `changed::polling-interval` →
+   `_armTimer()` re-arms on every change (`extension.js:302`), so "immediately"
+   is true and no milestone is pending.
+2. **Pinned fix 2** — `scripts/pack.sh` warning becomes exactly:
+
+   ```
+   echo "Note: do not install the zip over the dev symlink: gnome-extensions"
+   echo "install --force empties the symlink target (your checkout!) before"
+   echo "replacing the link (observed on gnome-extensions 51.1)."
+   ```
+
+   The version moves to an explicit "observed on" parenthetical — evidence,
+   not a claim about which versions are affected.
+3. **Full sweep** — inventory **every user-visible string** and judge
+   accuracy/consistency (English): popup status labels/hints
+   (`STATUS_LABELS`, `OAUTH_STATUS_LABELS`, `OAUTH_STATUS_HINTS`), bar
+   suffixes (`N% used` / `N% left`), countdown formats, tooltip text, the
+   prefs strings (incl. `ACCOUNT_STRINGS` in `extension/lib/signin.js`), and
+   the two fixed strings. Deliver the inventory as a table in "Coder feedback"
+   (string → file:line → accurate / fixed / reported).
+   **The sprint-002 S5 error-row strings are a frozen contract** (byte-compared
+   by tests and the sprint-004 S5 seam table): any inaccuracy found there is
+   **reported to the planner, not reworded**. Non-contract stale strings found
+   during the sweep: fix one-line-each and list them in the feedback. No
+   silent rewording anywhere.
+4. Record in the feedback the CHANGELOG entries owed for this task (user-
+   visible: the prefs subtitle correction) — the orchestrator writes them at
+   the release commit (write-set note; v0.4.0 precedent).
+
+**Acceptance criteria:**
+
+- [ ] `grep -n 'later milestone' extension/prefs.js` prints nothing and the
+      new subtitle appears exactly as pinned.
+- [ ] `grep -n '51\.1' scripts/pack.sh` shows the version **only** (a) inside
+      the "(observed on gnome-extensions 51.1)" parenthetical of the warning
+      and (b) in existing "verified … 51.1" provenance comments (e.g. line 47)
+      — never as a version claim in user-facing echo text. The warning echo
+      block itself contains exactly one `51.1`, inside the parenthetical.
+- [ ] The sweep table exists in "Coder feedback" and covers all user-visible
+      strings (every `set_text`/`title:`/`subtitle:`/`label:`/template-literal
+      display string in `extension.js`, `prefs.js`, `lib/signin.js`,
+      `lib/usage.js`); every row is `accurate`, `fixed`, or `reported` — none
+      left blank.
+- [ ] Zero changes to popup error-row strings (git diff of `extension.js`
+      shows no string-literal diffs) and all `gjs -m` suites `ALL PASS`.
+
+**Verification (runnable):**
+
+```bash
+grep -n 'later milestone' extension/prefs.js && echo FAIL || echo SUBTITLE-FIXED
+grep -n "Takes effect in a later milestone\|Changes take effect immediately" extension/prefs.js
+grep -n '51\.1' scripts/pack.sh
+grep -n "^echo.*51\.1" scripts/pack.sh   # exactly 1 hit, inside the parenthetical
+node --check extension/prefs.js && gjs -m tests/{usage,keys,oauth,oauth-manager,signin,prefs-account}-test.js
+git diff --stat   # exactly extension/prefs.js and scripts/pack.sh (+ this sprint file)
+```
+
+Manual (hot): reopen the prefs window and read the Polling group subtitle.
+
+**Dev loop:** prefs is hot (reopen the window); `pack.sh` is a script — run it
+once to prove it still audits green.
+
+---
+
+### S3 — Runtime-disabled-while-enabled investigation (sprint-004 S11 event)
+
+**Target files:** none in `extension/`; evidence in `/tmp/opencode/m5-s3/`;
+the verdict/wording handed to S4 (README troubleshooting) and recorded in
+"Coder feedback".
+
+**Implementation notes:**
+
+1. **The event (recorded, sprint-004 S11 line-4 addendum, 2026-12-11):**
+   during the line-4 run the extension was found **runtime-disabled while
+   settings showed enabled** and `GetExtensionErrors` returned `(@as [],)`;
+   it was re-enabled via `./scripts/reload.sh` and the session was left
+   enabled. No repro, no error.
+2. **Journal archaeology (read-only):** pull the shell journal for the event
+   window (2026-12-11, sprint-004 S11 — the run happened between the
+   threshold-color and teardown phases) and look for, with timestamps:
+   - lock/unlock events (GNOME 48+ **disables user extensions while locked** —
+     research §6 note; on lock `enabled-extensions` is re-synced and
+     non-`unlock-dialog` extensions are disabled, on unlock re-enabled);
+   - `opencode-limits` enable/disable lines (our own `log.log` uuid lines are
+     the markers: `extension.js:331/422`);
+   - extension-manager / `gnome-extensions` CLI invocations, `JS ERROR`,
+     `GetExtensionErrors` calls.
+3. **Environment facts to gather (all read-only):** `gsettings get
+   org.gnome.shell disable-user-extensions`; whether Extension Manager was
+   running; screensaver/idle settings (`org.gnome.desktop.screensaver`,
+   `org.gnome.desktop.session idle-delay`); uptime/boot history around the
+   event. Timeline the findings in `/tmp/opencode/m5-s3/timeline.md`.
+4. **Verdict discipline (ROADMAP: no silent fix without a repro):**
+   - If the evidence shows a lock/unlock cycle at the event time (or a
+     `disable-user-extensions` flip), the verdict is
+     **environment quirk: lock-screen interplay (GNOME 48+)** — document it
+     (step 5). No code change.
+   - If the journal is inconclusive, the verdict is
+     **cause unknown; documented as a known environment quirk** — document it
+     (step 5). Still no code change.
+   - Only if a **reproducible** failure of *our* code is proven (e.g. a
+     `JS ERROR` from the extension at that time) does the coder file it as a
+     blocker for the planner instead of documenting.
+5. **README troubleshooting wording** (handed to S4; the coder drafts the
+   exact paragraph in the feedback, S4 lands it):
+   "The extension can appear disabled while its settings say enabled after the
+   screen has been locked — GNOME 48+ suspends extensions (those without the
+   unlock-dialog session mode) while locked and re-enables them on unlock; a
+   mid-lock inspection looks exactly like this. Re-run `./scripts/reload.sh`
+   or re-enable with `gnome-extensions enable opencode-limits@malyshevio.github.io`
+   if it does not come back after unlock." — adjusted per the actual verdict.
+
+**Acceptance criteria:**
+
+- [ ] `/tmp/opencode/m5-s3/timeline.md` exists with the journal excerpt around
+      the event and the environment facts of step 3 (commands + output).
+- [ ] The verdict is one of the three step-4 outcomes, stated explicitly in
+      "Coder feedback", with the evidence pointer.
+- [ ] The draft README troubleshooting paragraph (step 5) is in "Coder
+      feedback", matched to the verdict.
+- [ ] Zero code changes and zero writes to dconf/journal (read-only task).
+
+**Verification (runnable):**
+
+```bash
+mkdir -p /tmp/opencode/m5-s3
+journalctl --since '2026-12-11 00:00' --until '2026-12-12 00:00' -o short-iso /usr/bin/gnome-shell \
+  | grep -Ei 'opencode-limits|extension|lock|screensaver' > /tmp/opencode/m5-s3/journal-excerpt.log
+gsettings get org.gnome.shell disable-user-extensions
+gsettings get org.gnome.desktop.session idle-delay
+git status --porcelain   # must show no repo changes from this task
+```
+
+**Dev loop:** none (read-only archaeology + docs drafting).
+
+---
+
+### S4 — README / user docs final
+
+**Target files:** `README.md` (write-set note applies — recorded exception).
+Consumes S3's troubleshooting draft.
+
+**Implementation notes:**
+
+1. **New user-facing sections** (English, accurate to the shipped product):
+   - **Install** — three paths: (a) download/build the zip and install with
+     *Extension Manager* (GUI, recommended), (b)
+     `gnome-extensions install --force dist/opencode-limits@malyshevio.github.io.shell-extension.zip`
+     then `gnome-extensions enable …` (CLI; **unlink the dev symlink first if
+     present** — pack.sh's warning), (c) from source: `./scripts/pack.sh` →
+     install the zip (never plain `gnome-extensions pack extension/` —
+     omits `lib/`). Note the first-discovery rule: a **fresh install is
+     discovered at the next shell start** (re-login once).
+   - **Settings reference** — all 7 GSettings keys: `api-key`, `polling-interval`
+     (default 300, floor 60), `key-auto-detect` (default on),
+     `show-consumption` (default on = `N% used` bars; off = `N% left`), and
+     the three `oauth-*` keys documented as **internal session storage — do
+     not edit by hand**. Describe the prefs UI groups that map to them
+     (OpenCode account / API key / Polling / Display).
+   - **Authentication — three ways** (opencode-api.md + A1/A3): (1) "Sign in
+     with OpenCode" button in prefs (Console **device flow**, browser
+     approval), (2) auto-detect from a local OpenCode install (`auth.json`,
+     service store, legacy `account.json`), (3) pasted personal API key from
+     <https://opencode.ai/console/account#api-keys>. Priority when several
+     are present: explicit key → sign-in session → auto-detect. Keys can
+     expire and cannot be renewed (create a new one).
+   - **Troubleshooting** — the S3 paragraph (lock-screen quirk); first
+     discovery needs one re-login; `./scripts/reload.sh` (disable/enable);
+     `journalctl -f -o cat /usr/bin/gnome-shell` log watching; settings reset
+     (`gsettings reset-recursively org.gnome.shell.extensions.opencode-limits`
+     or per-key `gsettings reset`); offline/backoff behavior (the popup shows
+     `Network error` and recovers automatically).
+   - **Uninstall** — `gnome-extensions disable …` then Extension Manager
+     uninstall or `rm -rf ~/.local/share/gnome-shell/extensions/opencode-limits@malyshevio.github.io`;
+     optionally reset the settings (key material lives only there).
+2. **Fix stale claims** (all currently in README.md): the status callout
+   ("research complete, implementation starting" → current state: implemented
+   M1–M4, release prep); "Quickstart (once implemented)" → real quickstart;
+   Goals 2 ("bars with **remaining** limit") → consumption default + the
+   "Show consumption" switch; Goal 3 ("OAuth 2.0 (PKCE) … (roadmap M3)") →
+   device flow (A1), no PKCE anywhere; the project-map `lib/` comment ("bar
+   widget, formatter" → the five actual modules: `client`, `keys`, `oauth`,
+   `signin`, `usage`); Notes line "License: planned GPL-3.0-or-later" →
+   "License: GPL-3.0-or-later (see `LICENSE`)".
+3. Keep README's dev-oriented content (project map, dev loop) intact and
+   truthful; keep links to `docs/research/*` and `ROADMAP.md`.
+4. The **name/UUID "provisional until publication"** note stays (or is moved
+   to the Roadmap/Notes section) — finalizing it is the human's publishing
+   decision (S8/Risks); do not decide it here.
+
+**Acceptance criteria:**
+
+- [ ] `grep -n 'implementation starting\|once implemented\|PKCE\|planned GPL'`
+      README.md prints nothing.
+- [ ] README has the five sections of note 1 (`grep -n '^##'`), and every
+      setting key name appears (`grep -n 'show-consumption\|polling-interval\|key-auto-detect\|api-key\|oauth-'`).
+- [ ] Every command in the Install/Troubleshooting/Uninstall sections is one
+      the reader can run verbatim (UUID spelled out consistently as
+      `opencode-limits@malyshevio.github.io`; the pack.sh path is the one
+      shown for building).
+- [ ] The S3 troubleshooting paragraph is present and matches the S3 verdict.
+
+**Verification (runnable):**
+
+```bash
+grep -n 'implementation starting\|once implemented\|PKCE\|planned GPL' README.md && echo STALE || echo CLEAN
+grep -n '^##' README.md
+grep -c 'opencode-limits@malyshevio.github.io' README.md   # consistent UUID usage
+# spot-check every fenced bash block by copy-paste in a scratch dir (commands must
+# not require editing to run — except explicit placeholder-free ones)
+```
+
+**Dev loop:** none (docs only).
+
+---
+
+### S5 — Zip/EGO packaging final: LICENSE-in-zip + full audit
+
+**Target files:** `scripts/pack.sh` (and a temporarily copied
+`extension/LICENSE` if needed — see note 2). Produces the **release zip** at
+`dist/opencode-limits@malyshevio.github.io.shell-extension.zip`.
+
+**Implementation notes:**
+
+1. **LICENSE-in-zip probe (the research answer is "the packer filters stray
+   files", so plain pack will NOT ship `extension/LICENSE` — prove it):**
+   in a scratch `--out-dir` under `/tmp/opencode/m5-s5/`:
+   - probe A: copy `LICENSE` → `extension/LICENSE`, plain
+     `gnome-extensions pack` → is `LICENSE` in `unzip -Z1`?
+   - probe B: same tree with `--extra-source=LICENSE` → is it shipped?
+   - probe C: repo-root-only `LICENSE` with `--extra-source=../LICENSE` →
+     works or errors?
+   Record all three listings. Ship whichever works; the preferred order is
+   **C (no tree churn) → B (one copy under `extension/`) → A**.
+2. If B/C are the route: `extension/LICENSE` must not become a second,
+   drifting copy — if B ships, make `pack.sh` copy `$REPO_ROOT/LICENSE` into
+   `$EXT_DIR/LICENSE` before packing and remove it after (or leave it and
+   gitignore it — record which). Canonical text stays at the repo root.
+3. `pack.sh` finalization:
+   - add `LICENSE` to the zip audit `REQUIRED` list **and** to the whitelist
+     case (so it is never "unexpected");
+   - keep every existing guard untouched (mkdir `-p` out-dir, non-empty-`lib/`
+     gate, dynamic tree-vs-zip `lib/` check, `gschemas.compiled` note);
+   - keep the plain-pack warning (fixed in S2) and the symlink warning;
+   - the script must still never read settings values (no secrets).
+4. **Final audit record:** paste the complete `unzip -Z1` listing into "Coder
+   feedback" and check it against the EGO "no unnecessary files" rule: only
+   `metadata.json`, `extension.js`, `prefs.js`, `stylesheet.css`, the
+   `schemas/*.gschema.xml`, `lib/*.js` (5 modules), `LICENSE` (+ allowed dir
+   entries) — no `tests/`, no `scripts/`, no `docs/`, no `gschemas.compiled`,
+   no binaries (`file` on every entry), no `.po`/`.pot`.
+5. Record the release artifact's checksum (`sha256sum` of the zip) in the
+   feedback — S8 publishes **exactly** this artifact.
+
+**Acceptance criteria:**
+
+- [ ] Probe results A/B/C are recorded verbatim in "Coder feedback".
+- [ ] The release zip listing contains `LICENSE` (or, if the packer cannot
+      ship it by any of the three routes, the feedback records the EGO-side
+      alternative — submission description states the license — and the human
+      accepts it at S9).
+- [ ] `./scripts/pack.sh` exits 0 with `OK: zip audit passed`, the audit
+      whitelist knows `LICENSE`, and the full listing is in the feedback with
+      every entry justified (no unnecessary files).
+- [ ] `sha256sum` of the release zip is recorded in the feedback.
+
+**Verification (runnable):**
+
+```bash
+mkdir -p /tmp/opencode/m5-s5
+./scripts/pack.sh | tail -5
+unzip -Z1 dist/opencode-limits@malyshevio.github.io.shell-extension.zip | tee /tmp/opencode/m5-s5/zip-listing.txt
+grep -x LICENSE /tmp/opencode/m5-s5/zip-listing.txt && echo LICENSE-IN-ZIP-OK
+# no binaries, nothing unexpected:
+while IFS= read -r e; do case "$e" in */) continue;; esac; file "dist/extract/$e"; done < /tmp/opencode/m5-s5/zip-listing.txt   # (extract first: unzip -d dist/extract)
+sha256sum dist/opencode-limits@malyshevio.github.io.shell-extension.zip
+```
+
+**Dev loop:** `pack.sh` is a script — run it; no shell restarts.
+
+---
+
+### S6 — EGO review-guidelines checklist + AI-justification note
+
+**Target files:** the **"EGO review-guidelines checklist"** section of this
+sprint file (the coder fills the `[ ]` rows + the evidence column), and the
+justification note text in "Coder feedback". No code changes.
+
+**Implementation notes:**
+
+1. Walk the checklist section below row by row against the **current**
+   guidelines (<https://gjs.guide/extensions/review-guidelines/
+   review-guidelines.html> — re-fetch and note the fetch date; if a rule
+   changed since this plan's 2026-12-11 snapshot, record the delta).
+2. Evidence comes from runnables and existing records — cite precisely:
+   - clean `disable()` → sprint-004 S12's 5× torture transcript + the S11
+     line-10 Looking-Glass sweep (already torture-proven; cite the file/section
+     names, don't re-run unless the S1/S2 diffs touched `extension.js`
+     lifecycle — they don't);
+   - logging → the 2-line inventory (`extension.js:331/422`) + the grep;
+   - binaries / unnecessary files → the S5 zip listing;
+   - schema id/path/filename → the pinned facts + the grep;
+   - uuid namespace + shell-version honesty → `metadata.json` + the note that
+     45–51 are all stable releases as of the dev machine's 51.1 (re-check at
+     upload time that no listed version is unreleased);
+   - `session-modes` omitted → `metadata.json` grep.
+   For each row the evidence column gets a **pointer** (file:line, sprint
+   section, or the exact command + output summary) — not prose.
+3. **AI-justification note** (the anti-AI-generated rule): draft ≤ 15 lines for
+   the submission/communication with reviewers, in the feedback: the extension
+   is small (~7 modules, no build step), every module has a stated purpose in
+   `docs/planning/architecture.md` (A1–A14) and per-task rationale in
+   `docs/sprints/sprint-001..004.md`, all design deviations were measured and
+   ratified there, and the author can explain every line. Also state the
+   self-check against the guideline's rejection markers: no unused code, one
+   consistent style, no prompt-comments (grep for `TODO|FIXME|LLM|prompt` as
+   evidence), no imaginary APIs (every API call is from the 45–51 audit table
+   in sprint-004 S10).
+
+**Acceptance criteria:**
+
+- [ ] Every checklist row below is `- [x]` with a non-empty evidence pointer
+      (a row may not be ticked with "looks fine").
+- [ ] The AI-justification note is drafted in "Coder feedback" (≤ 15 lines,
+      references the sprint/architecture records by name).
+- [ ] The guidelines were re-fetched at execution time and any delta vs this
+      plan's snapshot is recorded in the feedback.
+- [ ] No code/doc changes land from this task (`git status` clean apart from
+      this sprint file).
+
+**Verification (runnable):** the checklist rows themselves + the greps cited
+in the evidence column (each must be re-runnable); `git status --porcelain`.
+
+**Dev loop:** none (audit + documentation).
+
+---
+
+### S7 — Fresh-profile install smoke (dconf-safe harness)
+
+**Target files:** none in the repo (evidence in `/tmp/opencode/m5-s7/` +
+"Coder feedback"); harness scripts stay in `/tmp` (never in `scripts/`).
+Consumes the S5 release zip.
+
+**Implementation notes:**
+
+1. **Isolated fresh profile per A9** (mandatory wrapper): isolated
+   `XDG_DATA_HOME=/tmp/opencode/m5-s7/data` and isolated dconf via a **profile
+   file** (`/tmp/opencode/m5-s7/dconf-profile`, content `user-db:m5s7`) with
+   `XDG_CONFIG_HOME` redirected — env set **outside** `dbus-run-session`.
+   Snapshot/restore the real `org.gnome.shell enabled-extensions` and the
+   extension's 7 keys around the whole run (EXIT trap) even though nothing
+   should touch them.
+2. **Smoke sequence** (reference shape: sprint-002 S8's zip-install harness):
+   `gnome-extensions install --force --print-uuid <release.zip>` (into the
+   isolated data home) → assert the installed dir contains `schemas/
+   gschemas.compiled` (install-time compile) and every zip entry → headless
+   fresh-process shell (`dbus-run-session gnome-shell --headless --no-x11
+   --virtual-monitor 1920x1080 --wayland --unsafe-mode`) → extension is
+   **discovered and enabled** without errors
+   (`GetExtensionErrors` `(@as [],)`) → popup builds (Eval: status area entry
+   exists, ≥ 4 menu items or the `none` state rows) → `disable()` leaves
+   nothing (actor sweep `[]`) → `gnome-extensions uninstall` removes the
+   installed dir completely.
+3. **Assertions beyond the happy path:** the installed tree == the zip listing
+   (S5's); the smoke run writes **zero** `opencode.ai` strings to the shell
+   log (the fixture-free smoke may fetch live only if a valid key is present
+   in the isolated profile — it must NOT be: leave the isolated
+   `api-key`/`oauth-*` empty so the extension shows the `none` state and makes
+   **no network request**); no key material anywhere in the transcript.
+4. This smoke is the automated half of the ROADMAP acceptance ("clean zip
+   installs … on a fresh profile"); the Extension Manager GUI half is S9's
+   human line.
+
+**Acceptance criteria:**
+
+- [ ] The full sequence of note 2 passes in one run: install → enable →
+      `GetExtensionErrors` `(@as [],)` → popup/`none` state present → disable
+      clean → uninstall leaves no directory.
+- [ ] Real dconf guard: `enabled-extensions` and the 7 keys restored
+      `UNCHANGED`; the dev symlink at `~/.local/share/gnome-shell/extensions/`
+      is intact and untouched.
+- [ ] Zero `opencode.ai` strings and zero key material in the harness logs
+      (redaction-safe count = 0); zero live `opencode.ai` traffic (the
+      isolated profile has no credentials — the extension cannot fetch).
+- [ ] The transcript is pasted into "Coder feedback" (commands + assert
+      output).
+
+**Verification (runnable):** the note-2 sequence as one script under
+`/tmp/opencode/m5-s7/` (A9 wrapper); assert script prints `M5-S7-ALL-PASS`.
+
+**Dev loop:** headless fresh-process harness (one run; no session restarts —
+the real session is never touched).
+
+---
+
+### S8 — Publishing prep (ready-to-publish — do NOT publish)
+
+**Target files:** none in the repo; the submission package in "Coder feedback"
+(+ `/tmp/opencode/m5-s8/`). **The actual upload is the human's call after
+acceptance — nothing is published from this task.**
+
+**Implementation notes:**
+
+1. **Exact submission steps**, written so the human can execute them verbatim:
+   - CLI route (Shell 49+; dev machine 51.1 has it):
+     `gnome-extensions upload --accept-tos dist/opencode-limits@malyshevio.github.io.shell-extension.zip`
+     (first run authenticates interactively in the browser; the tool prints
+     the review-state URL).
+   - Web route: log in to <https://extensions.gnome.org> → *Upload Extension* →
+     select the S5 zip (its sha256 from the feedback must match) → fill
+     name/description → submit → track review state (new extensions land in
+     the review queue; shell-version claims are checked by EGO's compat tool).
+2. **Submission text draft** (feedback): display name ("OpenCode Limits"),
+   short description (the metadata description is already the right length),
+   and the note that the extension is GPLv3-or-later (LICENSE ships in the
+   zip) + the S6 AI-justification note to have on hand if reviewers ask.
+3. **Pre-upload gate list** (all must be true at the moment of upload — the
+   human ticks): S9 checklist done; S5 zip checksum matches; name/UUID
+   **final decision taken by the human** (README says "provisional until
+   publication" — a UUID change after publication breaks upgrades for
+   existing users, so it is now-or-never; keep
+   `opencode-limits@malyshevio.github.io` unless the human decides
+   otherwise); a name-conflict search on extensions.gnome.org for "OpenCode"
+   extensions (record results; renaming for uniqueness is the human's call);
+   `shell-version` re-checked for "stable only" on upload day; CHANGELOG has
+   the release entry for the tagged version (the orchestrator's release
+   commit).
+4. **Ready-to-publish state** = zip + checksum + submission text + gate list +
+   the EGO checklist fully ticked. The ROADMAP acceptance "published or ready
+   to publish" is satisfied by *ready to publish*.
+
+**Acceptance criteria:**
+
+- [ ] The feedback contains: the verbatim upload commands, the web-route
+      steps, the submission text draft, and the pre-upload gate list with its
+      current state (which boxes are already true).
+- [ ] The EGO name-conflict search results are recorded (query + result
+      summary).
+- [ ] **No upload happened**: `gnome-extensions`/browser logs show no upload
+      call; the feedback states "NOT PUBLISHED — awaiting human decision"
+      explicitly.
+
+**Verification (runnable):** `git status --porcelain` (clean), the gate list
+itself, and the explicit NOT-PUBLISHED line in "Coder feedback".
+
+**Dev loop:** none (docs + read-only searches).
+
+---
+
+### S9 — Human acceptance in the real session (after the end-of-sprint re-login)
+
+**Target files:** none (evidence + "Coder feedback"); **human in the loop**,
+real session (Wayland, GNOME 51.1).
+
+**Depends on:** S1–S8. **One re-login is mandatory before this task** (ESM
+cache + fresh discovery); note the re-login time in the transcript.
+
+**Implementation notes — the checklist (each line one check):**
+
+1. [ ] **One-look confirmation of the line-4 hint fix** (the only outstanding
+   M4 confirmation; folded from sprint-004 S12): open a popup with a long
+   error hint — Looking Glass render
+   `Main.panel.statusArea['opencode-limits@malyshevio.github.io']._renderError('auth-expired','account-json')`
+   (zero live traffic) — and confirm the hint wraps onto **two lines without
+   widening the popup** (side-by-side with the short-hint state). Screenshot.
+2. [ ] **Fresh install from Extension Manager** (the ROADMAP acceptance,
+   "clean zip installs from Extension Manager on a fresh profile"): **unlink
+   the dev symlink first** (`rm -f ~/.local/share/gnome-shell/extensions/opencode-limits@malyshevio.github.io`
+   — `install --force` over the symlink EMPTIES the repo checkout!), install
+   the S5 zip via Extension Manager, enable, confirm the indicator + popup
+   work in the real session ("if safe" — if the human prefers not to disturb
+   the dev setup, the S7 harness smoke stands as the evidence and this line is
+   marked skipped-with-reason).
+3. [ ] After line 2: uninstall the zip install and **restore the dev
+   symlink** with `./scripts/install-dev.sh`; confirm the repo checkout is
+   intact (`git status` clean).
+4. [ ] Lock-screen observation (one lock/unlock cycle): after unlock the
+   extension is enabled again and shows data — the S3 quirk, if it appears,
+   is confirmed as the documented behavior (report, don't fix).
+5. [ ] Final look: prefs strings read correctly (Polling subtitle), the
+   tooltip works, `Show consumption` flips the bars live.
+
+**Acceptance criteria:**
+
+- [ ] All five lines ticked (or listed as skipped-with-reason), each with a
+      screenshot or transcript in `/tmp/opencode/m5-s9/`.
+- [ ] The re-login time and the live-operation note are recorded (expected
+      live `opencode.ai` traffic: only the extension's own product polling —
+      **zero scripted requests**).
+- [ ] Zero key/token material in the transcript.
+
+**Verification (runnable):** the checklist itself; evidence files in
+`/tmp/opencode/m5-s9/`; pasted summary in "Coder feedback".
+
+**Dev loop:** real session (post re-login) — this is the sprint's only
+interactive task.
+
+---
+
+## EGO review-guidelines checklist (S6 fills; ticks mean "verified with evidence")
+
+Guidelines: <https://gjs.guide/extensions/review-guidelines/review-guidelines.html>
+(plan snapshot: 2026-12-11). Evidence column: a pointer only (file:line,
+sprint section, or command) — no prose.
+
+### Lifecycle
+
+| # | Rule | Evidence (S6 fills) |
+|---|---|---|
+| L1 | Nothing created / no signals / no sources before `enable()` (constructor + module top level hold only static data) | |
+| L2 | `disable()` destroys every object and actor | |
+| L3 | `disable()` disconnects every signal (7/7 inventory) | |
+| L4 | `disable()` removes every main-loop source (incl. self-removing ones) | |
+| L5 | `disable()` is synchronous; no `run_dispose()` calls | |
+
+### Code
+
+| # | Rule | Evidence (S6 fills) |
+|---|---|---|
+| C1 | No `Gdk`/`Gtk`/`Adw` in the shell process (import grep `extension.js` + `lib/`) | |
+| C2 | No `Clutter`/`Meta`/`St`/`Shell` in the prefs process (import grep `prefs.js` + `lib/`) | |
+| C3 | No deprecated modules (`ByteArray`, `Lang`, `Mainloop`) | |
+| C4 | No excessive logging — inventory is exactly 2 lines (`extension.js:331/422`) | |
+| C5 | No binaries/executables in the zip; all code is GJS | |
+| C6 | Not obfuscated/minified; no build step; consistent style | |
+| C7 | No telemetry; no clipboard access; no privileged subprocesses | |
+| C8 | No LLM-prompt comments (`TODO`/`FIXME`/prompt markers grep) | |
+| C9 | Extension is functional (M1–M4 acceptance evidence) | |
+
+### Metadata & schema
+
+| # | Rule | Evidence (S6 fills) |
+|---|---|---|
+| M1 | `metadata.json` well-formed, only allowed keys (uuid, name, description, shell-version, url, settings-schema) | |
+| M2 | UUID namespace is the allowed `username.github.io` form, not `gnome.org` | |
+| M3 | `shell-version` claims only stable releases (45–51; re-check at upload) — no future versions | |
+| M4 | `session-modes` dropped (user-only) | |
+| M5 | Schema id base `org.gnome.shell.extensions`, path base `/org/gnome/shell/extensions` | |
+| M6 | Schema XML in the zip, filename `<schema-id>.gschema.xml` | |
+
+### Legal & policy
+
+| # | Rule | Evidence (S6 fills) |
+|---|---|---|
+| P1 | GPL-compatible distribution: GPL-3.0-or-later (`LICENSE` + SPDX headers) | |
+| P2 | No third-party code needing attribution (original work) | |
+| P3 | Not AI-generated in the guideline's sense — justification note drafted; author explains every line | |
+| P4 | No trademarked content beyond nominative references to "OpenCode" (flagged risk — reviewer judgment) | |
+| P5 | Code of Conduct: name/description/screenshots clean | |
+
+### Packaging
+
+| # | Rule | Evidence (S6 fills) |
+|---|---|---|
+| K1 | Zip contains only necessary files (no `tests/`, `scripts/`, docs, `.po`/`.pot`, build artifacts) | |
+| K2 | `LICENSE` present in the zip (or recorded EGO-side alternative) | |
+| K3 | Release zip = the audited `pack.sh` artifact (sha256 pinned) | |
+
+---
+
+## Dev loop (per task)
+
+| Task | Files touched | Reload path |
+|---|---|---|
+| S1 | `LICENSE`, `extension/**` (headers) | none — run `node --check`/`gjs -m` directly |
+| S2 | `prefs.js`, `scripts/pack.sh` | prefs is hot (reopen the window); `pack.sh` run once |
+| S3 | — (read-only) | none |
+| S4 | `README.md` | none (docs) |
+| S5 | `scripts/pack.sh` (+ transient `extension/LICENSE`) | run `pack.sh`; no shell restarts |
+| S6 | — (this sprint file) | none |
+| S7 | — (harness in `/tmp/opencode/m5-s7/`) | one headless fresh-process run (A9 wrapper) |
+| S8 | — (feedback + `/tmp/opencode/m5-s8/`) | none |
+| S9 | — (human, `/tmp/opencode/m5-s9/`) | real session **after the mandatory end-of-sprint re-login** |
+
+Log watching (real session, read-only):
+`journalctl -f -o cat /usr/bin/gnome-shell | grep -E 'opencode|JS ERROR'`.
+
+## Risks / open questions
+
+1. **Name/UUID finalization is the human's decision and it is now-or-never**
+   (README: "provisional until publication"). A UUID change after publication
+   breaks upgrades; a name change needs reviewer cooperation. S8 surfaces the
+   decision; nothing is published until the human decides. Default:
+   keep `opencode-limits@malyshevio.github.io` / "OpenCode Limits".
+2. **"OpenCode" is a brand name in our name/description** — the guidelines
+   forbid trademarked content *without permission*; nominative use in an
+   integration is normally tolerated but is reviewer judgment (P4). Have the
+   S6 note ready; renaming is the human's call.
+3. **LICENSE-in-zip is unverified packer behavior** (stray-file filter says no
+   plain ship). S5 probes three routes; if none works, the fallback is the
+   EGO-side license statement + repo `LICENSE` — acceptable but weaker; the
+   human signs off on the fallback at S9.
+4. **Copyright holder line** defaults to "Ilya Malyshev" (repo owner) — the
+   human confirms or corrects before publishing (S1 note 3). Do not invent a
+   different legal name.
+5. **Write-set exception** (README/LICENSE at repo root) is recorded in
+   Context; if the coder's role definition disagrees, the coder flags — no
+   silent workaround and no scope drift.
+6. **S3 may end as "cause unknown"** — that is an acceptable, explicitly
+   allowed outcome (ROADMAP: no silent fix without a repro). Acceptance
+   requires the documented quirk, not a fix. The lock-screen hypothesis
+   (GNOME 48+ disables extensions while locked) is likely but must be
+   evidence-linked, not asserted.
+7. **Guidelines drift**: the EGO rules were snapshotted 2026-12-11; S6
+   re-fetches at execution and records deltas. Publishing steps in S8 assume
+   `gnome-extensions upload --accept-tos` (Shell 49+); the web route is the
+   fallback if the CLI changes.
+8. **Zero live `opencode.ai` traffic in S1–S8** (S7 runs with an empty
+   isolated profile and must make no request at all). S9's traffic is the
+   extension's own product polling only. Politeness budget: **0 scripted live
+   operations**.
+9. **S9 disturbs the dev setup** (unlink dev symlink → install zip → restore).
+   The procedure is safe only in the stated order (`rm -f` the symlink BEFORE
+   any install — the packer danger from research §7 empties the repo's
+   `extension/` otherwise). If the human declines ("if safe"), S7's smoke
+   stands as the fresh-profile evidence and the line is marked
+   skipped-with-reason — the acceptance wording allows it.
+10. **Checkbox discipline** (sprint-004 S1 note 1): every box in this plan
+    arrives unchecked; a tick means "verified with evidence". If the plan ever
+    arrives pre-ticked again, treat the ticks as void and report the defect.
+11. **CHANGELOG discipline**: M5's user-visible changes (S2's subtitle fix,
+    S4's docs) get their `## [Unreleased]`/release entries at the orchestrator's
+    release commit (v0.4.0 precedent) — the tasks record what is owed, they do
+    not write CHANGELOG.md.
+12. **X11 + GNOME 45–47 remain audit-verified / live-unverified** (sprint-004
+    caveat) — field reports stay welcome; nothing in M5 changes this and the
+    README must not overclaim ("Wayland and X11" stays, with the honest note).
+
+## Coder feedback / blockers (coder fills during execution)
+
+(To be filled per task: status, verification output, evidence pointers,
+deviations. Blockers go here and are folded by the `sprint-planner` on the
+next cycle — never by silent scope drift.)

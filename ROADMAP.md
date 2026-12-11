@@ -166,6 +166,10 @@ signals, or actors (verified in Looking Glass).
 audit-verified / live-unverified (sprint-004 S10/S11) — a user report from
 those environments is the missing evidence.
 
+**Name/UUID decision (human, 2026-12-11):** keep "OpenCode Limits" /
+`opencode-limits@malyshevio.github.io` as-is for publication. If EGO review
+objects to the brand, only the display name may change — the UUID is final.
+
 **Acceptance:** clean zip installs from Extension Manager on a fresh profile;
 checklist in the sprint file fully ticked; published or ready to publish.
 
